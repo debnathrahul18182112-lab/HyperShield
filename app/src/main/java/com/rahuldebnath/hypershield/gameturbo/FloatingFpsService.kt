@@ -33,6 +33,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -65,6 +66,7 @@ class FloatingFpsService : Service() {
 
     private var lastDetectedForegroundPkg: String? = null
     private var isChoreographerActive = false
+    private var isOverlayAdded = false
 
     // Real Choreographer frame timing variables (zero fake/random numbers)
     private var windowStartNs: Long = 0L
@@ -114,7 +116,7 @@ class FloatingFpsService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         ensureNotificationChannel()
-        startForegroundCompat()
+        startForegroundNotif()
         _isServiceRunning.value = true
     }
 
@@ -155,13 +157,15 @@ class FloatingFpsService : Service() {
             return START_NOT_STICKY
         }
 
-        if (overlayRoot == null) {
+        if (!isOverlayAdded || overlayRoot == null) {
             createOverlayView()
         }
 
-        applyOverlayStyling()
-        updateOverlayMetrics()
-        evaluateOverlayVisibility()
+        if (isOverlayAdded) {
+            applyOverlayStyling()
+            updateOverlayMetrics()
+            evaluateOverlayVisibility()
+        }
 
         mainHandler.removeCallbacks(usagePollRunnable)
         if (autoSelectedGamesOnly && !alwaysShowNormalUse) {
@@ -174,12 +178,15 @@ class FloatingFpsService : Service() {
     override fun onDestroy() {
         stopFrameTracking()
         mainHandler.removeCallbacks(usagePollRunnable)
-        overlayRoot?.let { view ->
-            try {
-                windowManager.removeView(view)
-            } catch (_: Exception) {
-                // View already detached
+        if (isOverlayAdded) {
+            overlayRoot?.let { view ->
+                try {
+                    windowManager.removeView(view)
+                } catch (_: Exception) {
+                    // View already detached
+                }
             }
+            isOverlayAdded = false
         }
         overlayRoot = null
         _isServiceRunning.value = false
@@ -188,16 +195,17 @@ class FloatingFpsService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startForegroundCompat() {
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+    private fun startForegroundNotif() {
+        try {
+            val notif = buildNotification()
+            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notif, serviceType)
+        } catch (_: Exception) {
+            stopSelf()
         }
     }
 
@@ -307,10 +315,12 @@ class FloatingFpsService : Service() {
                     MotionEvent.ACTION_MOVE -> {
                         lp.x = initialX + (event.rawX - initialTouchX).roundToInt()
                         lp.y = initialY + (event.rawY - initialTouchY).roundToInt()
-                        try {
-                            windowManager.updateViewLayout(root, lp)
-                        } catch (_: Exception) {
-                            // Ignore if detached during drag
+                        if (isOverlayAdded) {
+                            try {
+                                windowManager.updateViewLayout(root, lp)
+                            } catch (_: Exception) {
+                                // Ignore if detached during drag
+                            }
                         }
                         true
                     }
@@ -323,6 +333,11 @@ class FloatingFpsService : Service() {
             }
         })
 
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+
         overlayRoot = root
         primaryTextView = primary
         secondaryTextView = secondary
@@ -331,7 +346,10 @@ class FloatingFpsService : Service() {
 
         try {
             windowManager.addView(root, params)
+            isOverlayAdded = true
         } catch (_: Exception) {
+            isOverlayAdded = false
+            overlayRoot = null
             stopSelf()
         }
     }
@@ -394,11 +412,13 @@ class FloatingFpsService : Service() {
             }
         }
 
-        layoutParams?.let { lp ->
-            try {
-                windowManager.updateViewLayout(root, lp)
-            } catch (_: Exception) {
-                // View not attached yet
+        if (isOverlayAdded) {
+            layoutParams?.let { lp ->
+                try {
+                    windowManager.updateViewLayout(root, lp)
+                } catch (_: Exception) {
+                    // View not attached yet
+                }
             }
         }
     }
@@ -507,13 +527,23 @@ class FloatingFpsService : Service() {
     }
 
     private fun getRealRefreshRateHz(): Int {
-        val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val rate = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
-        return rate.roundToInt().coerceAtLeast(30)
+        return try {
+            (getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)
+                ?.refreshRate
+                ?.roundToInt()
+                ?.coerceAtLeast(30) ?: 60
+        } catch (_: Exception) {
+            60
+        }
     }
 
     private fun getRealBatteryTempC(): Float {
-        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val intent = try {
+            registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Exception) {
+            null
+        }
         val rawTemp = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         return rawTemp / 10f
     }
@@ -530,7 +560,7 @@ class FloatingFpsService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "hypershield_fps_hud_channel"
-        private const val NOTIFICATION_ID = 4401
+        private const val NOTIFICATION_ID = 1042
         private const val USAGE_POLL_INTERVAL_MS = 1_000L
 
         const val ACTION_UPDATE = "com.rahuldebnath.hypershield.fps.ACTION_UPDATE"
@@ -570,7 +600,11 @@ class FloatingFpsService : Service() {
                     ArrayList(state.autoFpsGamePackages),
                 )
             }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Exception) {
+                _isServiceRunning.value = false
+            }
         }
 
         fun stop(context: Context) {

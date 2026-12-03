@@ -53,7 +53,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Real-time on-screen FPS, frame time, temperature, and free RAM monitor overlay" />
+                android:value="Real-time floating FPS overlay" />
         </service>
     </application>
 
