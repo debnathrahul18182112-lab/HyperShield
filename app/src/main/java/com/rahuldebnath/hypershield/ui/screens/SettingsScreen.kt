@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -34,7 +35,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -44,10 +47,13 @@ import com.example.BuildConfig
 import com.example.R
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
+import com.rahuldebnath.hypershield.ui.UpdateDownloadState
 import com.rahuldebnath.hypershield.ui.components.ObsidianCard
 import com.rahuldebnath.hypershield.ui.components.StatusPill
+import com.rahuldebnath.hypershield.ui.theme.HyperAmber
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
+import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
@@ -258,11 +264,16 @@ private fun SettingsInfoRow(label: String, value: String) {
 @Composable
 fun UpdateAvailableDialog(
     updateInfo: UpdateInfo,
+    downloadState: UpdateDownloadState,
     onDismiss: () -> Unit,
-    onDownloadClick: () -> Unit,
+    onDownloadAndInstallClick: () -> Unit,
+    onRetryInstallClick: () -> Unit,
+    onOpenOnGithubClick: () -> Unit,
 ) {
+    val isDownloading = downloadState is UpdateDownloadState.Downloading
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isDownloading) onDismiss() },
         containerColor = ObsidianCardElevated,
         icon = {
             Icon(
@@ -318,25 +329,165 @@ fun UpdateAvailableDialog(
                         )
                     }
                 }
+
+                when (downloadState) {
+                    is UpdateDownloadState.Idle -> Unit
+                    is UpdateDownloadState.Downloading -> {
+                        val percent = downloadState.progressPercent
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Downloading update APK...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = HyperCyan,
+                                )
+                                Text(
+                                    text = if (percent >= 0) "$percent%" else "...",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = HyperCyan,
+                                )
+                            }
+                            if (percent >= 0) {
+                                LinearProgressIndicator(
+                                    progress = { (percent / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = HyperCyan,
+                                    trackColor = ObsidianBorder,
+                                    strokeCap = StrokeCap.Round,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = HyperCyan,
+                                    trackColor = ObsidianBorder,
+                                    strokeCap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    }
+                    is UpdateDownloadState.ReadyToInstall -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = HyperAmber.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, HyperAmber.copy(alpha = 0.4f)),
+                        ) {
+                            Text(
+                                text = if (downloadState.needsInstallPermission) {
+                                    "Allow 'Install unknown apps' for HyperShield, then tap 'Tap Install Again'."
+                                } else {
+                                    "Download complete (100%). Tap below if the Android installer did not open."
+                                },
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HyperAmber,
+                            )
+                        }
+                    }
+                    is UpdateDownloadState.Error -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = HyperRed.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, HyperRed.copy(alpha = 0.4f)),
+                        ) {
+                            Text(
+                                text = downloadState.message,
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HyperRed,
+                            )
+                        }
+                    }
+                }
+
+                // Secondary fallback button to open GitHub release page
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = onOpenOnGithubClick,
+                        enabled = !isDownloading,
+                        modifier = Modifier.testTag("open_on_github_fallback_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.open_on_github),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = onDownloadClick,
-                modifier = Modifier.testTag("download_update_github_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HyperCyan,
-                    contentColor = Color(0xFF001F24),
-                ),
-            ) {
-                Text(
-                    text = stringResource(R.string.download_update_github),
-                    fontWeight = FontWeight.Bold,
-                )
+            when (downloadState) {
+                is UpdateDownloadState.Downloading -> {
+                    Button(
+                        onClick = {},
+                        enabled = false,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HyperCyan,
+                            contentColor = Color(0xFF001F24),
+                        ),
+                    ) {
+                        val label = if (downloadState.progressPercent >= 0) {
+                            "Downloading ${downloadState.progressPercent}%"
+                        } else {
+                            "Downloading..."
+                        }
+                        Text(text = label, fontWeight = FontWeight.Bold)
+                    }
+                }
+                is UpdateDownloadState.ReadyToInstall -> {
+                    Button(
+                        onClick = onRetryInstallClick,
+                        modifier = Modifier.testTag("tap_install_again_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HyperEmerald,
+                            contentColor = Color(0xFF002116),
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tap_install_again),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                is UpdateDownloadState.Idle,
+                is UpdateDownloadState.Error -> {
+                    Button(
+                        onClick = onDownloadAndInstallClick,
+                        modifier = Modifier.testTag("download_install_update_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HyperCyan,
+                            contentColor = Color(0xFF001F24),
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.download_install_update),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isDownloading,
+            ) {
                 Text("Later", color = TextSecondary)
             }
         },

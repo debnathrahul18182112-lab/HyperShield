@@ -24,9 +24,11 @@ import com.rahuldebnath.hypershield.hardware.PackageInspector
 import com.rahuldebnath.hypershield.hardware.RamTelemetry
 import com.rahuldebnath.hypershield.hardware.SecurityDiagnosticReport
 import com.rahuldebnath.hypershield.hardware.StorageTelemetry
+import com.rahuldebnath.hypershield.updater.ApkInstallResult
 import com.rahuldebnath.hypershield.updater.UpdateCheckResult
 import com.rahuldebnath.hypershield.updater.UpdateChecker
 import com.rahuldebnath.hypershield.updater.UpdateInfo
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +39,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+sealed interface UpdateDownloadState {
+    data object Idle : UpdateDownloadState
+    data class Downloading(val progressPercent: Int) : UpdateDownloadState
+    data class ReadyToInstall(val apkFile: File, val needsInstallPermission: Boolean) : UpdateDownloadState
+    data class Error(val message: String) : UpdateDownloadState
+}
 
 data class PermissionSnapshot(
     val hasOverlay: Boolean = false,
@@ -126,6 +135,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _updateStatusMessage = MutableStateFlow<String?>(null)
     val updateStatusMessage: StateFlow<String?> = _updateStatusMessage.asStateFlow()
+
+    private val _updateDownloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    val updateDownloadState: StateFlow<UpdateDownloadState> = _updateDownloadState.asStateFlow()
 
     private val systemPowerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -389,6 +401,59 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun startUpdateDownloadAndInstall() {
+        val info = _updateInfo.value ?: return
+        if (_updateDownloadState.value is UpdateDownloadState.Downloading) return
+
+        viewModelScope.launch {
+            _updateDownloadState.value = UpdateDownloadState.Downloading(0)
+            val result = UpdateChecker.downloadApk(
+                context = appContext,
+                apkUrl = info.downloadUrl,
+                onProgress = { percent ->
+                    _updateDownloadState.value = UpdateDownloadState.Downloading(percent)
+                },
+            )
+            result.fold(
+                onSuccess = { apkFile ->
+                    triggerApkInstall(apkFile)
+                },
+                onFailure = { err ->
+                    _updateDownloadState.value = UpdateDownloadState.Error(
+                        err.message ?: "Download failed. Try again or use Open on GitHub."
+                    )
+                },
+            )
+        }
+    }
+
+    fun retryInstallDownloadedApk() {
+        val current = _updateDownloadState.value
+        if (current is UpdateDownloadState.ReadyToInstall) {
+            triggerApkInstall(current.apkFile)
+        }
+    }
+
+    private fun triggerApkInstall(apkFile: File) {
+        when (val installResult = UpdateChecker.installDownloadedApk(appContext, apkFile)) {
+            is ApkInstallResult.Launched -> {
+                _updateDownloadState.value = UpdateDownloadState.ReadyToInstall(
+                    apkFile = apkFile,
+                    needsInstallPermission = false,
+                )
+            }
+            is ApkInstallResult.NeedsInstallPermission -> {
+                _updateDownloadState.value = UpdateDownloadState.ReadyToInstall(
+                    apkFile = apkFile,
+                    needsInstallPermission = true,
+                )
+            }
+            is ApkInstallResult.Error -> {
+                _updateDownloadState.value = UpdateDownloadState.Error(installResult.message)
+            }
+        }
+    }
+
     fun openUpdateDialogIfAvailable() {
         if (_updateInfo.value?.isUpdateAvailable == true) {
             _showUpdateDialog.value = true
@@ -396,7 +461,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun dismissUpdateDialog() {
+        if (_updateDownloadState.value is UpdateDownloadState.Downloading) return
         _showUpdateDialog.value = false
+        _updateDownloadState.value = UpdateDownloadState.Idle
     }
 
     private fun readPermissionSnapshot(): PermissionSnapshot = PermissionSnapshot(

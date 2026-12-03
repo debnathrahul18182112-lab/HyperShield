@@ -7,6 +7,9 @@
     <string name="settings_title">Settings</string>
     <string name="update_available_title">Update Available</string>
     <string name="update_in_place_note">Updates in-place — no uninstall needed</string>
+    <string name="download_install_update">Download &amp; Install Update</string>
+    <string name="tap_install_again">Tap Install Again</string>
+    <string name="open_on_github">Open on GitHub</string>
     <string name="download_update_github">Download Update on GitHub</string>
     <string name="fps_service_channel_name">Floating FPS Monitor</string>
     <string name="fps_service_channel_desc">Displays real-time frame rate, frame time, temperature, and free RAM overlay</string>

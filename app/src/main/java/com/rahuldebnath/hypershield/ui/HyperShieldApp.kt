@@ -142,6 +142,7 @@ fun HyperShieldApp(
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val updateStatusMessage by viewModel.updateStatusMessage.collectAsStateWithLifecycle()
+    val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
 
     val hasUpdateAvailable = updateInfo?.isUpdateAvailable == true
 
@@ -165,10 +166,13 @@ fun HyperShieldApp(
     if (showUpdateDialog && updateInfo != null) {
         UpdateAvailableDialog(
             updateInfo = updateInfo!!,
+            downloadState = updateDownloadState,
             onDismiss = { viewModel.dismissUpdateDialog() },
-            onDownloadClick = {
+            onDownloadAndInstallClick = { viewModel.startUpdateDownloadAndInstall() },
+            onRetryInstallClick = { viewModel.retryInstallDownloadedApk() },
+            onOpenOnGithubClick = {
                 viewModel.dismissUpdateDialog()
-                SystemSettingsNavigator.openUrl(context, updateInfo!!.downloadUrl)
+                SystemSettingsNavigator.openUrl(context, updateInfo!!.githubPageUrl)
             },
         )
     }

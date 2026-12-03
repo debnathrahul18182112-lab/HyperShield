@@ -1,1 +1,1 @@
-{"latestVersion":"1.0.2","latestVersionCode":3,"releaseNotes":"Removed App Lock, fixed real Battery Saver controls, and improved Floating FPS stability","downloadUrl":"https://github.com/debnathrahul18182112-lab/HyperShield/releases/latest"}
+{"latestVersion":"1.0.3","latestVersionCode":4,"releaseNotes":"Added 1-tap in-app APK download & auto-install, and fixed Floating FPS toggle crash (valid 16-bit permission requestCode).","downloadUrl":"https://github.com/debnathrahul18182112-lab/HyperShield/releases/latest/download/HyperShield-v1.0.3.apk"}
