@@ -64,14 +64,14 @@ class FloatingFpsService : Service() {
     private var activeOpacity: Float = 0.88f
     private var autoGamePackages: Set<String> = emptySet()
 
-    private var lastDetectedForegroundPkg: String? = null
+    private var activeSelectedGamePkg: String? = null
+    private var lastProcessedUsageEventTs: Long = 0L
     private var isChoreographerActive = false
     private var isOverlayAdded = false
 
-    // Real Choreographer frame timing variables (zero fake/random numbers)
-    private var windowStartNs: Long = 0L
-    private var lastFrameTimeNs: Long = 0L
-    private var frameCount: Int = 0
+    // Real 1-second sliding-window Choreographer frame timing (zero fake/random numbers)
+    private val frameTimestamps = ArrayDeque<Long>()
+    private var lastUiUpdateNs: Long = 0L
     private var latestFps: Int = 0
     private var latestFrameMs: Float = 0f
 
@@ -79,24 +79,23 @@ class FloatingFpsService : Service() {
         override fun doFrame(frameTimeNanos: Long) {
             if (!isChoreographerActive) return
 
-            if (lastFrameTimeNs > 0L) {
-                val deltaNs = (frameTimeNanos - lastFrameTimeNs).coerceAtLeast(1L)
-                latestFrameMs = deltaNs / 1_000_000f
+            frameTimestamps.addLast(frameTimeNanos)
+            val cutoffNs = frameTimeNanos - FPS_WINDOW_NS
+            while (frameTimestamps.isNotEmpty() && frameTimestamps.first() < cutoffNs) {
+                frameTimestamps.removeFirst()
             }
-            lastFrameTimeNs = frameTimeNanos
 
-            if (windowStartNs == 0L) {
-                windowStartNs = frameTimeNanos
-                frameCount = 0
-            } else {
-                frameCount++
-                val elapsedNs = frameTimeNanos - windowStartNs
-                if (elapsedNs >= 500_000_000L) {
-                    latestFps = ((frameCount * 1_000_000_000.0) / elapsedNs).roundToInt().coerceAtLeast(0)
-                    windowStartNs = frameTimeNanos
-                    frameCount = 0
-                    updateOverlayMetrics()
+            if (lastUiUpdateNs == 0L || (frameTimeNanos - lastUiUpdateNs) >= UI_UPDATE_INTERVAL_NS) {
+                val refreshHz = getRealRefreshRateHz()
+                latestFps = frameTimestamps.size.coerceIn(0, refreshHz)
+                latestFrameMs = if (frameTimestamps.size >= 2) {
+                    val spanNs = (frameTimestamps.last() - frameTimestamps.first()).coerceAtLeast(1L)
+                    (spanNs.toDouble() / (frameTimestamps.size - 1) / 1_000_000.0).toFloat()
+                } else {
+                    0f
                 }
+                lastUiUpdateNs = frameTimeNanos
+                updateOverlayMetrics(refreshHz)
             }
 
             choreographer.postFrameCallback(this)
@@ -106,7 +105,7 @@ class FloatingFpsService : Service() {
     private val usagePollRunnable = object : Runnable {
         override fun run() {
             evaluateOverlayVisibility()
-            if (autoSelectedGamesOnly && !alwaysShowNormalUse) {
+            if (autoSelectedGamesOnly) {
                 mainHandler.postDelayed(this, USAGE_POLL_INTERVAL_MS)
             }
         }
@@ -144,6 +143,9 @@ class FloatingFpsService : Service() {
             }
             intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
                 autoGamePackages = list.toSet()
+                if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
+                    activeSelectedGamePkg = null
+                }
             }
         }
 
@@ -168,7 +170,7 @@ class FloatingFpsService : Service() {
         }
 
         mainHandler.removeCallbacks(usagePollRunnable)
-        if (autoSelectedGamesOnly && !alwaysShowNormalUse) {
+        if (autoSelectedGamesOnly) {
             mainHandler.post(usagePollRunnable)
         }
 
@@ -425,14 +427,10 @@ class FloatingFpsService : Service() {
 
     private fun evaluateOverlayVisibility() {
         val root = overlayRoot ?: return
-        val shouldShow = when {
-            alwaysShowNormalUse -> true
-            autoSelectedGamesOnly -> {
-                val fgPkg = detectForegroundPackage()
-                fgPkg != null && autoGamePackages.contains(fgPkg)
-            }
-            else -> false
+        if (autoSelectedGamesOnly) {
+            pollSelectedGameLifecycle()
         }
+        val shouldShow = alwaysShowNormalUse || (autoSelectedGamesOnly && activeSelectedGamePkg != null)
 
         if (shouldShow) {
             if (root.visibility != View.VISIBLE) {
@@ -447,44 +445,59 @@ class FloatingFpsService : Service() {
         }
     }
 
-    private fun detectForegroundPackage(): String? {
-        if (!HardwareTelemetry.hasUsageStatsPermission(this)) return null
-        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+    private fun pollSelectedGameLifecycle() {
+        if (!HardwareTelemetry.hasUsageStatsPermission(this)) {
+            activeSelectedGamePkg = null
+            return
+        }
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
         val now = System.currentTimeMillis()
+        val queryStart = if (lastProcessedUsageEventTs > 0L) {
+            (lastProcessedUsageEventTs - 500L).coerceAtLeast(now - 10_000L)
+        } else {
+            now - 6_000L
+        }
         val events = try {
-            usm.queryEvents(now - 6_000L, now)
+            usm.queryEvents(queryStart, now)
         } catch (_: Exception) {
-            return lastDetectedForegroundPkg
+            return
         }
 
         val event = UsageEvents.Event()
-        var latestPkg: String? = null
-        var latestTs = 0L
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            if (event.timeStamp <= lastProcessedUsageEventTs) continue
+            lastProcessedUsageEventTs = event.timeStamp
+
+            val pkg = event.packageName ?: continue
             val isResumed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
             } else {
                 @Suppress("DEPRECATION")
                 event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
             }
-            if (isResumed && event.timeStamp >= latestTs && !event.packageName.isNullOrBlank()) {
-                latestTs = event.timeStamp
-                latestPkg = event.packageName
+            val isStopped = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+            }
+
+            if (isResumed && pkg in autoGamePackages) {
+                activeSelectedGamePkg = pkg
+            } else if (isStopped && pkg == activeSelectedGamePkg) {
+                activeSelectedGamePkg = null
             }
         }
-        if (latestPkg != null) {
-            lastDetectedForegroundPkg = latestPkg
-        }
-        return lastDetectedForegroundPkg
     }
 
     private fun startFrameTracking() {
         if (isChoreographerActive) return
         isChoreographerActive = true
-        windowStartNs = 0L
-        lastFrameTimeNs = 0L
-        frameCount = 0
+        frameTimestamps.clear()
+        lastUiUpdateNs = 0L
+        latestFps = 0
+        latestFrameMs = 0f
         choreographer.postFrameCallback(frameCallback)
     }
 
@@ -492,19 +505,20 @@ class FloatingFpsService : Service() {
         if (!isChoreographerActive) return
         isChoreographerActive = false
         choreographer.removeFrameCallback(frameCallback)
+        frameTimestamps.clear()
     }
 
-    private fun updateOverlayMetrics() {
+    private fun updateOverlayMetrics(refreshHz: Int = getRealRefreshRateHz()) {
         val primary = primaryTextView ?: return
         val secondary = secondaryTextView ?: return
         val tertiary = tertiaryTextView ?: return
 
-        val refreshHz = getRealRefreshRateHz()
+        val clampedFps = latestFps.coerceIn(0, refreshHz)
         val tempC = getRealBatteryTempC()
         val freeRamGb = getRealFreeRamGb()
         val fpsColor = when {
-            latestFps >= 55 -> COLOR_EMERALD
-            latestFps >= 35 -> COLOR_AMBER
+            clampedFps >= 55 -> COLOR_EMERALD
+            clampedFps >= 35 -> COLOR_AMBER
             else -> COLOR_RED
         }
 
@@ -512,14 +526,14 @@ class FloatingFpsService : Service() {
 
         when (activePreset) {
             FpsOverlayPreset.MINI -> {
-                primary.text = "%d FPS • %.1f°C".format(latestFps, tempC)
+                primary.text = "%d FPS • %.1f°C".format(clampedFps, tempC)
             }
             FpsOverlayPreset.MEDIUM -> {
-                primary.text = "%d FPS  (%dHz)".format(latestFps, refreshHz)
+                primary.text = "%d FPS  (%dHz)".format(clampedFps, refreshHz)
                 secondary.text = "%.1f ms • %.1f°C".format(latestFrameMs, tempC)
             }
             FpsOverlayPreset.LARGE -> {
-                primary.text = "%d FPS  |  %dHz".format(latestFps, refreshHz)
+                primary.text = "%d FPS  |  %dHz".format(clampedFps, refreshHz)
                 secondary.text = "Frame: %.1f ms • Temp: %.1f°C".format(latestFrameMs, tempC)
                 tertiary.text = "Free RAM: %.2f GB".format(freeRamGb)
             }
@@ -562,6 +576,8 @@ class FloatingFpsService : Service() {
         private const val CHANNEL_ID = "hypershield_fps_hud_channel"
         private const val NOTIFICATION_ID = 1042
         private const val USAGE_POLL_INTERVAL_MS = 1_000L
+        private const val FPS_WINDOW_NS = 1_000_000_000L
+        private const val UI_UPDATE_INTERVAL_NS = 300_000_000L
 
         const val ACTION_UPDATE = "com.rahuldebnath.hypershield.fps.ACTION_UPDATE"
         const val ACTION_STOP = "com.rahuldebnath.hypershield.fps.ACTION_STOP"
