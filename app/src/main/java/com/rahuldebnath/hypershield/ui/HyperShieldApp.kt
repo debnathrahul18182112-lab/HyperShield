@@ -375,6 +375,7 @@ fun HyperShieldApp(
                     isAuditingPermissions = isAuditingPermissions,
                     onToggleAlwaysShow = { viewModel.setFpsAlwaysShow(it) },
                     onToggleAutoGamesOnly = { viewModel.setFpsAutoGamesOnly(it) },
+                    onToggleEdgeSidebar = { viewModel.setFpsEdgeSidebarEnabled(it) },
                     onSelectPreset = { viewModel.setFpsOverlayPreset(it) },
                     onChangeScale = { viewModel.setFpsOverlayScale(it) },
                     onChangeOpacity = { viewModel.setFpsOverlayOpacity(it) },

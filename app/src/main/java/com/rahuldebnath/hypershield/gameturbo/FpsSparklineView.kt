@@ -1,0 +1,176 @@
+package com.rahuldebnath.hypershield.gameturbo
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.util.TypedValue
+import android.view.View
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Lightweight real-time FPS sparkline graph storing the last 26 FPS readings
+ * in an ArrayDeque<Int> and rendering a smooth color-coded line path.
+ */
+class FpsSparklineView(context: Context) : View(context) {
+
+    private val samples = ArrayDeque<Int>(MAX_SAMPLES)
+    private var maxFpsScale: Int = 60
+
+    private val bgRect = RectF()
+    private val linePath = Path()
+    private val fillPath = Path()
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0F172A")
+        style = Paint.Style.FILL
+    }
+
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#331E293B")
+        style = Paint.Style.STROKE
+        strokeWidth = dpToPx(1f)
+    }
+
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#2694A3B8")
+        style = Paint.Style.STROKE
+        strokeWidth = dpToPx(0.8f)
+    }
+
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_EMERALD
+        style = Paint.Style.STROKE
+        strokeWidth = dpToPx(2f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val cornerRadiusPx = dpToPx(8f)
+    private val paddingPx = dpToPx(4f)
+
+    fun pushSample(fps: Int, displayRefreshHz: Int) {
+        val clampedScale = displayRefreshHz.coerceAtLeast(60)
+        maxFpsScale = clampedScale
+        val clampedFps = fps.coerceIn(0, clampedScale)
+        if (samples.size >= MAX_SAMPLES) {
+            samples.removeFirst()
+        }
+        samples.addLast(clampedFps)
+        invalidate()
+    }
+
+    fun clearSamples() {
+        samples.clear()
+        invalidate()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val defaultW = dpToPx(124f).roundToInt()
+        val defaultH = dpToPx(34f).roundToInt()
+        val w = resolveSize(defaultW, widthMeasureSpec)
+        val h = resolveSize(defaultH, heightMeasureSpec)
+        setMeasuredDimension(w, h)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        bgRect.set(0f, 0f, w, h)
+        canvas.drawRoundRect(bgRect, cornerRadiusPx, cornerRadiusPx, bgPaint)
+        canvas.drawRoundRect(bgRect, cornerRadiusPx, cornerRadiusPx, borderPaint)
+
+        // Mid-line reference grid
+        val midY = h * 0.5f
+        canvas.drawLine(paddingPx, midY, w - paddingPx, midY, gridPaint)
+
+        if (samples.isEmpty()) return
+
+        val latestFps = samples.last()
+        val strokeColor = when {
+            latestFps >= 55 -> COLOR_EMERALD
+            latestFps >= 35 -> COLOR_AMBER
+            else -> COLOR_RED
+        }
+        linePaint.color = strokeColor
+
+        val plotLeft = paddingPx
+        val plotRight = w - paddingPx
+        val plotTop = paddingPx + dpToPx(1.5f)
+        val plotBottom = h - paddingPx - dpToPx(1f)
+        val plotWidth = max(1f, plotRight - plotLeft)
+        val plotHeight = max(1f, plotBottom - plotTop)
+        val scaleTop = max(60, maxFpsScale).toFloat()
+
+        linePath.reset()
+        fillPath.reset()
+
+        val count = samples.size
+        val stepX = if (count > 1) plotWidth / (MAX_SAMPLES - 1).toFloat() else 0f
+        val startX = plotRight - stepX * (count - 1)
+
+        var prevX = startX
+        var prevY = plotBottom
+
+        for (i in 0 until count) {
+            val fps = samples[i].toFloat().coerceIn(0f, scaleTop)
+            val x = startX + i * stepX
+            val normalized = fps / scaleTop
+            val y = plotBottom - (normalized * plotHeight)
+
+            if (i == 0) {
+                linePath.moveTo(x, y)
+                fillPath.moveTo(x, plotBottom)
+                fillPath.lineTo(x, y)
+            } else {
+                val midPointX = (prevX + x) * 0.5f
+                linePath.cubicTo(midPointX, prevY, midPointX, y, x, y)
+                fillPath.cubicTo(midPointX, prevY, midPointX, y, x, y)
+            }
+            prevX = x
+            prevY = y
+        }
+
+        if (count == 1) {
+            canvas.drawCircle(prevX, prevY, dpToPx(2f), linePaint)
+            return
+        }
+
+        fillPath.lineTo(prevX, plotBottom)
+        fillPath.close()
+
+        fillPaint.shader = LinearGradient(
+            0f,
+            plotTop,
+            0f,
+            plotBottom,
+            Color.argb(72, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor)),
+            Color.argb(0, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor)),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(fillPath, fillPaint)
+        canvas.drawPath(linePath, linePaint)
+    }
+
+    private fun dpToPx(dp: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics)
+
+    companion object {
+        private const val MAX_SAMPLES = 26
+        private val COLOR_EMERALD = Color.parseColor("#10B981")
+        private val COLOR_AMBER = Color.parseColor("#F59E0B")
+        private val COLOR_RED = Color.parseColor("#EF4444")
+    }
+}

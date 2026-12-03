@@ -52,13 +52,16 @@ class FloatingFpsService : Service() {
     private var primaryTextView: TextView? = null
     private var secondaryTextView: TextView? = null
     private var tertiaryTextView: TextView? = null
+    private var sparklineView: FpsSparklineView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var hudSidebarController: HudSidebarController? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val choreographer: Choreographer by lazy { Choreographer.getInstance() }
 
     private var alwaysShowNormalUse: Boolean = false
     private var autoSelectedGamesOnly: Boolean = false
+    private var showEdgeSidebarHandle: Boolean = true
     private var activePreset: FpsOverlayPreset = FpsOverlayPreset.MINI
     private var activeScale: Float = 1.0f
     private var activeOpacity: Float = 0.88f
@@ -114,6 +117,7 @@ class FloatingFpsService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        hudSidebarController = HudSidebarController(this, windowManager)
         ensureNotificationChannel()
         startForegroundNotif()
         _isServiceRunning.value = true
@@ -131,6 +135,9 @@ class FloatingFpsService : Service() {
             }
             if (intent.hasExtra(EXTRA_AUTO_GAMES_ONLY)) {
                 autoSelectedGamesOnly = intent.getBooleanExtra(EXTRA_AUTO_GAMES_ONLY, false)
+            }
+            if (intent.hasExtra(EXTRA_SHOW_EDGE_SIDEBAR)) {
+                showEdgeSidebarHandle = intent.getBooleanExtra(EXTRA_SHOW_EDGE_SIDEBAR, true)
             }
             intent.getStringExtra(EXTRA_PRESET)?.let {
                 activePreset = FpsOverlayPreset.fromId(it)
@@ -180,6 +187,8 @@ class FloatingFpsService : Service() {
     override fun onDestroy() {
         stopFrameTracking()
         mainHandler.removeCallbacks(usagePollRunnable)
+        hudSidebarController?.destroy()
+        hudSidebarController = null
         if (isOverlayAdded) {
             overlayRoot?.let { view ->
                 try {
@@ -191,6 +200,7 @@ class FloatingFpsService : Service() {
             isOverlayAdded = false
         }
         overlayRoot = null
+        sparklineView = null
         _isServiceRunning.value = false
         super.onDestroy()
     }
@@ -282,9 +292,16 @@ class FloatingFpsService : Service() {
             includeFontPadding = false
         }
 
+        val sparkline = FpsSparklineView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dpToPx(122f), dpToPx(30f)).apply {
+                topMargin = dpToPx(6f)
+            }
+        }
+
         root.addView(primary)
         root.addView(secondary)
         root.addView(tertiary)
+        root.addView(sparkline)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -344,6 +361,7 @@ class FloatingFpsService : Service() {
         primaryTextView = primary
         secondaryTextView = secondary
         tertiaryTextView = tertiary
+        sparklineView = sparkline
         layoutParams = params
 
         try {
@@ -352,6 +370,7 @@ class FloatingFpsService : Service() {
         } catch (_: Exception) {
             isOverlayAdded = false
             overlayRoot = null
+            sparklineView = null
             stopSelf()
         }
     }
@@ -398,12 +417,22 @@ class FloatingFpsService : Service() {
                 primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * activeScale)
                 secondary.visibility = View.GONE
                 tertiary.visibility = View.GONE
+                sparklineView?.visibility = View.GONE
             }
             FpsOverlayPreset.MEDIUM -> {
                 primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * activeScale)
                 secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * activeScale)
                 secondary.visibility = View.VISIBLE
                 tertiary.visibility = View.GONE
+                sparklineView?.let { graph ->
+                    graph.visibility = View.VISIBLE
+                    graph.layoutParams = LinearLayout.LayoutParams(
+                        dpToPx(122f * activeScale),
+                        dpToPx(30f * activeScale),
+                    ).apply {
+                        topMargin = dpToPx(6f * activeScale)
+                    }
+                }
             }
             FpsOverlayPreset.LARGE -> {
                 primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f * activeScale)
@@ -411,6 +440,15 @@ class FloatingFpsService : Service() {
                 tertiary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * activeScale)
                 secondary.visibility = View.VISIBLE
                 tertiary.visibility = View.VISIBLE
+                sparklineView?.let { graph ->
+                    graph.visibility = View.VISIBLE
+                    graph.layoutParams = LinearLayout.LayoutParams(
+                        dpToPx(148f * activeScale),
+                        dpToPx(36f * activeScale),
+                    ).apply {
+                        topMargin = dpToPx(6f * activeScale)
+                    }
+                }
             }
         }
 
@@ -436,11 +474,14 @@ class FloatingFpsService : Service() {
             if (root.visibility != View.VISIBLE) {
                 root.visibility = View.VISIBLE
             }
+            hudSidebarController?.setVisible(showEdgeSidebarHandle)
             startFrameTracking()
         } else {
             if (root.visibility != View.GONE) {
                 root.visibility = View.GONE
             }
+            hudSidebarController?.setVisible(false)
+            sparklineView?.clearSamples()
             stopFrameTracking()
         }
     }
@@ -538,6 +579,11 @@ class FloatingFpsService : Service() {
                 tertiary.text = "Free RAM: %.2f GB".format(freeRamGb)
             }
         }
+
+        if (isChoreographerActive && frameTimestamps.isNotEmpty()) {
+            sparklineView?.pushSample(clampedFps, refreshHz)
+        }
+        hudSidebarController?.updateLiveMetrics(clampedFps, tempC)
     }
 
     private fun getRealRefreshRateHz(): Int {
@@ -584,6 +630,7 @@ class FloatingFpsService : Service() {
 
         const val EXTRA_ALWAYS_SHOW = "extra_always_show"
         const val EXTRA_AUTO_GAMES_ONLY = "extra_auto_games_only"
+        const val EXTRA_SHOW_EDGE_SIDEBAR = "extra_show_edge_sidebar"
         const val EXTRA_PRESET = "extra_preset"
         const val EXTRA_SCALE = "extra_scale"
         const val EXTRA_OPACITY = "extra_opacity"
@@ -608,6 +655,7 @@ class FloatingFpsService : Service() {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_ALWAYS_SHOW, state.fpsAlwaysShow)
                 putExtra(EXTRA_AUTO_GAMES_ONLY, state.fpsAutoGamesOnly)
+                putExtra(EXTRA_SHOW_EDGE_SIDEBAR, state.fpsEdgeSidebarEnabled)
                 putExtra(EXTRA_PRESET, state.fpsOverlayPreset.id)
                 putExtra(EXTRA_SCALE, state.fpsOverlayScale)
                 putExtra(EXTRA_OPACITY, state.fpsOverlayOpacity)

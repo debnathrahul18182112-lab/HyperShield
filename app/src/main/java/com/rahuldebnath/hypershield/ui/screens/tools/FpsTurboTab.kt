@@ -101,6 +101,7 @@ fun FpsTurboTab(
     launcherApps: List<InstalledAppEntry>,
     onToggleAlwaysShow: (Boolean) -> Unit,
     onToggleAutoGamesOnly: (Boolean) -> Unit,
+    onToggleEdgeSidebar: (Boolean) -> Unit,
     onSelectPreset: (FpsOverlayPreset) -> Unit,
     onChangeScale: (Float) -> Unit,
     onChangeOpacity: (Float) -> Unit,
@@ -326,6 +327,38 @@ fun FpsTurboTab(
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF002116),
                             checkedTrackColor = HyperEmerald,
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // In-Game Edge Sidebar Handle Toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Show In-Game Edge Sidebar Handle",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = "Displays a sleek left-edge cyan bar to open HyperShield HUD",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.fpsEdgeSidebarEnabled,
+                        onCheckedChange = onToggleEdgeSidebar,
+                        modifier = Modifier.testTag("fps_edge_sidebar_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF001F24),
+                            checkedTrackColor = HyperCyan,
                         ),
                     )
                 }

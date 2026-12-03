@@ -274,6 +274,16 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun setFpsEdgeSidebarEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setFpsEdgeSidebarEnabled(enabled)
+            val updated = settings.value.copy(fpsEdgeSidebarEnabled = enabled)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
     fun setFpsOverlayPreset(preset: FpsOverlayPreset) {
         viewModelScope.launch {
             preferences.setFpsOverlayPreset(preset)

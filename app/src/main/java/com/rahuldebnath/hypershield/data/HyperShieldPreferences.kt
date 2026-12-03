@@ -31,6 +31,7 @@ enum class FpsOverlayPreset(val id: String, val label: String) {
 data class HyperShieldSettingsState(
     val fpsAlwaysShow: Boolean = false,
     val fpsAutoGamesOnly: Boolean = false,
+    val fpsEdgeSidebarEnabled: Boolean = true,
     val fpsOverlayPreset: FpsOverlayPreset = FpsOverlayPreset.MINI,
     val fpsOverlayScale: Float = 1.0f,
     val fpsOverlayOpacity: Float = 0.88f,
@@ -45,6 +46,7 @@ class HyperShieldPreferences(private val context: Context) {
     private object Keys {
         val FPS_ALWAYS_SHOW = booleanPreferencesKey("fps_always_show")
         val FPS_AUTO_GAMES_ONLY = booleanPreferencesKey("fps_auto_games_only")
+        val FPS_EDGE_SIDEBAR_ENABLED = booleanPreferencesKey("fps_edge_sidebar_enabled")
         val FPS_OVERLAY_PRESET = stringPreferencesKey("fps_overlay_preset")
         val FPS_OVERLAY_SCALE = floatPreferencesKey("fps_overlay_scale")
         val FPS_OVERLAY_OPACITY = floatPreferencesKey("fps_overlay_opacity")
@@ -58,6 +60,7 @@ class HyperShieldPreferences(private val context: Context) {
         HyperShieldSettingsState(
             fpsAlwaysShow = prefs[Keys.FPS_ALWAYS_SHOW] ?: false,
             fpsAutoGamesOnly = prefs[Keys.FPS_AUTO_GAMES_ONLY] ?: false,
+            fpsEdgeSidebarEnabled = prefs[Keys.FPS_EDGE_SIDEBAR_ENABLED] ?: true,
             fpsOverlayPreset = FpsOverlayPreset.fromId(prefs[Keys.FPS_OVERLAY_PRESET]),
             fpsOverlayScale = (prefs[Keys.FPS_OVERLAY_SCALE] ?: 1.0f).coerceIn(0.65f, 1.35f),
             fpsOverlayOpacity = (prefs[Keys.FPS_OVERLAY_OPACITY] ?: 0.88f).coerceIn(0.50f, 1.0f),
@@ -74,6 +77,10 @@ class HyperShieldPreferences(private val context: Context) {
 
     suspend fun setFpsAutoGamesOnly(enabled: Boolean) {
         context.hyperShieldDataStore.edit { it[Keys.FPS_AUTO_GAMES_ONLY] = enabled }
+    }
+
+    suspend fun setFpsEdgeSidebarEnabled(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.FPS_EDGE_SIDEBAR_ENABLED] = enabled }
     }
 
     suspend fun setFpsOverlayPreset(preset: FpsOverlayPreset) {
