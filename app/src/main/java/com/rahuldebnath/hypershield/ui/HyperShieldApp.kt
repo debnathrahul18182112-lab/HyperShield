@@ -120,6 +120,7 @@ fun HyperShieldApp(
     val storage by viewModel.storageTelemetry.collectAsStateWithLifecycle()
     val ram by viewModel.ramTelemetry.collectAsStateWithLifecycle()
     val battery by viewModel.batteryTelemetry.collectAsStateWithLifecycle()
+    val isPowerSaveMode by viewModel.isPowerSaveMode.collectAsStateWithLifecycle()
     val report by viewModel.diagnosticReport.collectAsStateWithLifecycle()
     val isScanningHome by viewModel.isScanningHome.collectAsStateWithLifecycle()
     val scanStatusText by viewModel.scanStatusText.collectAsStateWithLifecycle()
@@ -311,10 +312,6 @@ fun HyperShieldApp(
                         when (dest) {
                             QuickToolDestination.CLEANER -> navigateToTopTab(ROUTE_CLEANER)
                             QuickToolDestination.BATTERY -> navigateToTopTab(ROUTE_BATTERY)
-                            QuickToolDestination.APP_LOCK -> {
-                                selectedToolsSubTab = ToolsSubTab.APP_LOCK
-                                navigateToTopTab(ROUTE_TOOLS)
-                            }
                             QuickToolDestination.PERMISSION_AUDIT -> {
                                 selectedToolsSubTab = ToolsSubTab.PERMS
                                 navigateToTopTab(ROUTE_TOOLS)
@@ -326,6 +323,10 @@ fun HyperShieldApp(
                             QuickToolDestination.FLOATING_FPS -> {
                                 selectedToolsSubTab = ToolsSubTab.FPS_TURBO
                                 navigateToTopTab(ROUTE_TOOLS)
+                            }
+                            QuickToolDestination.CHECK_UPDATES -> {
+                                navController.navigate(ROUTE_SETTINGS)
+                                viewModel.checkForUpdates(userInitiated = true)
                             }
                         }
                     },
@@ -350,8 +351,7 @@ fun HyperShieldApp(
                     battery = battery,
                     deviceInfo = deviceInfo,
                     ram = ram,
-                    selectedProfile = settings.powerProfile,
-                    onSelectProfile = { viewModel.selectPowerProfile(it) },
+                    isPowerSaveMode = isPowerSaveMode,
                 )
             }
 
@@ -378,10 +378,6 @@ fun HyperShieldApp(
                     onRemoveGame = { viewModel.removeSelectedGame(it) },
                     onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },
                     onRefreshPermissions = { viewModel.refreshLiveHardware() },
-                    onSaveAppLockPin = { viewModel.saveAppLockPin(it) },
-                    onVerifyAppLockPin = { viewModel.verifyAppLockPin(it) },
-                    onToggleBiometric = { viewModel.setAppLockBiometricEnabled(it) },
-                    onToggleLockedApp = { pkg, locked -> viewModel.toggleLockedApp(pkg, locked) },
                     onRefreshAudit = { viewModel.runPermissionAudit() },
                     onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
                     onRefreshApps = { viewModel.loadInstalledApps() },

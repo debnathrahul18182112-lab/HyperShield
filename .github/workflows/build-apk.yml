@@ -137,7 +137,7 @@ jobs:
             Automated signed release build of **HyperShield v${{ env.VERSION_NAME }}**.
 
             - Updates in-place — no uninstall needed (signed with persistent upload keystore).
-            - Zero-root real-time Floating FPS HUD, Storage Cleaner, Live Battery Telemetry, App Lock, Permission Audit, and App Manager.
+            - Zero-root real-time Floating FPS HUD, Storage Cleaner, Live Battery Telemetry, Permission Audit, and App Manager.
           files: dist/HyperShield-v${{ env.VERSION_NAME }}.apk
           draft: false
           prerelease: false

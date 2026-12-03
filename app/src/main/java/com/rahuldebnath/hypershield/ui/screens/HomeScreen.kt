@@ -28,12 +28,12 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,10 +81,10 @@ import kotlin.math.roundToInt
 enum class QuickToolDestination {
     CLEANER,
     BATTERY,
-    APP_LOCK,
     PERMISSION_AUDIT,
     APP_MANAGER,
     FLOATING_FPS,
+    CHECK_UPDATES,
 }
 
 private data class QuickToolTileData(
@@ -135,14 +135,6 @@ fun HomeScreen(
             testTag = "quick_tool_battery",
         ),
         QuickToolTileData(
-            title = "App Lock",
-            subtitle = "Biometric & PIN",
-            icon = Icons.Rounded.Lock,
-            accent = HyperAmber,
-            destination = QuickToolDestination.APP_LOCK,
-            testTag = "quick_tool_app_lock",
-        ),
-        QuickToolTileData(
             title = "Permission Audit",
             subtitle = "Privacy risk scan",
             icon = Icons.Rounded.PrivacyTip,
@@ -165,6 +157,14 @@ fun HomeScreen(
             accent = HyperEmerald,
             destination = QuickToolDestination.FLOATING_FPS,
             testTag = "quick_tool_floating_fps",
+        ),
+        QuickToolTileData(
+            title = "Check Updates",
+            subtitle = "GitHub release sync",
+            icon = Icons.Rounded.SystemUpdate,
+            accent = HyperAmber,
+            destination = QuickToolDestination.CHECK_UPDATES,
+            testTag = "quick_tool_check_updates",
         ),
     )
 

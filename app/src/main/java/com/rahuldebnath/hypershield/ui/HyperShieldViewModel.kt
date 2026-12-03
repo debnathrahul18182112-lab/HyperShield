@@ -6,12 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
-import com.rahuldebnath.hypershield.data.PowerProfile
 import com.rahuldebnath.hypershield.gameturbo.FloatingFpsService
 import com.rahuldebnath.hypershield.hardware.AuditedAppEntry
 import com.rahuldebnath.hypershield.hardware.BatteryTelemetry
@@ -41,7 +41,6 @@ import kotlinx.coroutines.withContext
 data class PermissionSnapshot(
     val hasOverlay: Boolean = false,
     val hasUsageAccess: Boolean = false,
-    val isIgnoringBatteryOpt: Boolean = false,
     val hasDndAccess: Boolean = false,
     val isDndActive: Boolean = false,
 )
@@ -70,6 +69,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _batteryTelemetry = MutableStateFlow(HardwareTelemetry.getBatteryTelemetry(appContext))
     val batteryTelemetry: StateFlow<BatteryTelemetry> = _batteryTelemetry.asStateFlow()
+
+    private val _isPowerSaveMode = MutableStateFlow(HardwareTelemetry.isPowerSaveMode(appContext))
+    val isPowerSaveMode: StateFlow<Boolean> = _isPowerSaveMode.asStateFlow()
 
     private val _diagnosticReport = MutableStateFlow(HardwareTelemetry.runDiagnosticScan(appContext))
     val diagnosticReport: StateFlow<SecurityDiagnosticReport> = _diagnosticReport.asStateFlow()
@@ -125,15 +127,20 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     private val _updateStatusMessage = MutableStateFlow<String?>(null)
     val updateStatusMessage: StateFlow<String?> = _updateStatusMessage.asStateFlow()
 
-    private val batteryReceiver = object : BroadcastReceiver() {
+    private val systemPowerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             _batteryTelemetry.value = HardwareTelemetry.getBatteryTelemetry(appContext)
+            _isPowerSaveMode.value = HardwareTelemetry.isPowerSaveMode(appContext)
         }
     }
 
     init {
         try {
-            appContext.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            }
+            appContext.registerReceiver(systemPowerReceiver, filter)
         } catch (_: Exception) {
             // Safe fallback to ticker polling
         }
@@ -147,7 +154,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         try {
-            appContext.unregisterReceiver(batteryReceiver)
+            appContext.unregisterReceiver(systemPowerReceiver)
         } catch (_: Exception) {
             // Already unregistered
         }
@@ -165,6 +172,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     fun refreshLiveHardware() {
         _batteryTelemetry.value = HardwareTelemetry.getBatteryTelemetry(appContext)
+        _isPowerSaveMode.value = HardwareTelemetry.isPowerSaveMode(appContext)
         _ramTelemetry.value = HardwareTelemetry.getRamTelemetry(appContext)
         _storageTelemetry.value = HardwareTelemetry.getStorageTelemetry()
         _deviceInfo.value = HardwareTelemetry.getDeviceInfo(appContext)
@@ -235,13 +243,6 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     fun clearCleanerMessage() {
         _cleanerMessage.value = null
-    }
-
-    // Battery & Profile actions
-    fun selectPowerProfile(profile: PowerProfile) {
-        viewModelScope.launch {
-            preferences.setPowerProfile(profile)
-        }
     }
 
     // FPS Turbo Dual-Mode & Customization actions
@@ -332,29 +333,6 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // App Lock actions
-    fun saveAppLockPin(pin: String) {
-        viewModelScope.launch {
-            preferences.saveAppLockPin(pin)
-        }
-    }
-
-    fun verifyAppLockPin(pin: String): Boolean {
-        return preferences.verifyAppLockPin(pin, settings.value.appLockPinHash)
-    }
-
-    fun setAppLockBiometricEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            preferences.setAppLockBiometricEnabled(enabled)
-        }
-    }
-
-    fun toggleLockedApp(packageName: String, locked: Boolean) {
-        viewModelScope.launch {
-            preferences.toggleLockedApp(packageName, locked)
-        }
-    }
-
     // App inspection actions
     fun loadLauncherApps() {
         viewModelScope.launch {
@@ -424,7 +402,6 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     private fun readPermissionSnapshot(): PermissionSnapshot = PermissionSnapshot(
         hasOverlay = HardwareTelemetry.hasOverlayPermission(appContext),
         hasUsageAccess = HardwareTelemetry.hasUsageStatsPermission(appContext),
-        isIgnoringBatteryOpt = HardwareTelemetry.isIgnoringBatteryOptimizations(appContext),
         hasDndAccess = HardwareTelemetry.isDndAccessGranted(appContext),
         isDndActive = HardwareTelemetry.isDndEnabled(appContext),
     )

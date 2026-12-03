@@ -1,6 +1,6 @@
 {
   "name": "HyperShield",
-  "description": "Device security, storage cleaner, live battery telemetry, zero-root floating FPS overlay, app lock, permission audit, and app manager for Android.",
+  "description": "Device security, storage cleaner, live battery telemetry, zero-root floating FPS overlay, permission audit, and app manager for Android.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -340,9 +340,9 @@ object HardwareTelemetry {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    fun isPowerSaveMode(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
-        return pm.isIgnoringBatteryOptimizations(context.packageName)
+        return pm.isPowerSaveMode
     }
 
     fun isDndAccessGranted(context: Context): Boolean {
@@ -353,13 +353,6 @@ object HardwareTelemetry {
     fun isDndEnabled(context: Context): Boolean {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         return nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-    }
-
-    fun isXiaomiFamilyDevice(): Boolean {
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val targets = listOf("xiaomi", "redmi", "poco")
-        return targets.any { manufacturer.contains(it) || brand.contains(it) }
     }
 
     fun formatBytes(bytes: Long): String {

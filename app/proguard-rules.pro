@@ -6,11 +6,6 @@
 # Keep Floating FPS Turbo service and overlay classes
 -keep class com.rahuldebnath.hypershield.gameturbo.** { *; }
 
-# Keep AndroidX Biometric classes and callbacks
--keep class androidx.biometric.** { *; }
--keep interface androidx.biometric.** { *; }
--dontwarn androidx.biometric.**
-
 # Keep HyperShield data models, hardware telemetry, preferences, and updater classes
 -keep class com.rahuldebnath.hypershield.data.** { *; }
 -keep class com.rahuldebnath.hypershield.hardware.** { *; }

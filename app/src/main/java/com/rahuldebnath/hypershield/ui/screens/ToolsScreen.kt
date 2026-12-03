@@ -23,7 +23,6 @@ import com.rahuldebnath.hypershield.hardware.AuditedAppEntry
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.InstalledAppEntry
 import com.rahuldebnath.hypershield.ui.PermissionSnapshot
-import com.rahuldebnath.hypershield.ui.screens.tools.AppLockTab
 import com.rahuldebnath.hypershield.ui.screens.tools.AppManagerTab
 import com.rahuldebnath.hypershield.ui.screens.tools.FpsTurboTab
 import com.rahuldebnath.hypershield.ui.screens.tools.PermissionAuditTab
@@ -34,10 +33,9 @@ import com.rahuldebnath.hypershield.ui.theme.ObsidianSurface
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
 enum class ToolsSubTab(val label: String) {
-    APP_LOCK("App Lock"),
+    FPS_TURBO("FPS Turbo"),
     PERMS("Perms"),
     APPS("Apps"),
-    FPS_TURBO("FPS Turbo"),
 }
 
 @Composable
@@ -63,10 +61,6 @@ fun ToolsScreen(
     onRemoveGame: (String) -> Unit,
     onToggleAutoFpsGame: (String, Boolean) -> Unit,
     onRefreshPermissions: () -> Unit,
-    onSaveAppLockPin: (String) -> Unit,
-    onVerifyAppLockPin: (String) -> Boolean,
-    onToggleBiometric: (Boolean) -> Unit,
-    onToggleLockedApp: (String, Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
     onToggleShowSystemApps: (Boolean) -> Unit,
     onRefreshApps: () -> Unit,
@@ -116,27 +110,6 @@ fun ToolsScreen(
         }
 
         when (selectedTab) {
-            ToolsSubTab.APP_LOCK -> AppLockTab(
-                settings = settings,
-                permissions = permissions,
-                launcherApps = launcherApps,
-                onSavePin = onSaveAppLockPin,
-                onVerifyPin = onVerifyAppLockPin,
-                onToggleBiometric = onToggleBiometric,
-                onToggleLockedApp = onToggleLockedApp,
-            )
-            ToolsSubTab.PERMS -> PermissionAuditTab(
-                auditedApps = auditedApps,
-                isAuditing = isAuditingPermissions,
-                onRefreshAudit = onRefreshAudit,
-            )
-            ToolsSubTab.APPS -> AppManagerTab(
-                apps = allInstalledApps,
-                isLoading = isLoadingApps,
-                showSystemApps = showSystemApps,
-                onToggleShowSystemApps = onToggleShowSystemApps,
-                onRefreshApps = onRefreshApps,
-            )
             ToolsSubTab.FPS_TURBO -> FpsTurboTab(
                 settings = settings,
                 permissions = permissions,
@@ -152,6 +125,18 @@ fun ToolsScreen(
                 onRemoveGame = onRemoveGame,
                 onToggleAutoFpsGame = onToggleAutoFpsGame,
                 onRefreshPermissions = onRefreshPermissions,
+            )
+            ToolsSubTab.PERMS -> PermissionAuditTab(
+                auditedApps = auditedApps,
+                isAuditing = isAuditingPermissions,
+                onRefreshAudit = onRefreshAudit,
+            )
+            ToolsSubTab.APPS -> AppManagerTab(
+                apps = allInstalledApps,
+                isLoading = isLoadingApps,
+                showSystemApps = showSystemApps,
+                onToggleShowSystemApps = onToggleShowSystemApps,
+                onRefreshApps = onRefreshApps,
             )
         }
     }
