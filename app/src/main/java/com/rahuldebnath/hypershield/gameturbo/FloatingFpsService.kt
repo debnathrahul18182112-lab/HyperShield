@@ -1,0 +1,588 @@
+package com.rahuldebnath.hypershield.gameturbo
+
+import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Choreographer
+import android.view.Display
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.rahuldebnath.hypershield.data.FpsOverlayPreset
+import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
+import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.roundToInt
+
+class FloatingFpsService : Service() {
+
+    private lateinit var windowManager: WindowManager
+    private var overlayRoot: LinearLayout? = null
+    private var primaryTextView: TextView? = null
+    private var secondaryTextView: TextView? = null
+    private var tertiaryTextView: TextView? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val choreographer: Choreographer by lazy { Choreographer.getInstance() }
+
+    private var alwaysShowNormalUse: Boolean = false
+    private var autoSelectedGamesOnly: Boolean = false
+    private var activePreset: FpsOverlayPreset = FpsOverlayPreset.MINI
+    private var activeScale: Float = 1.0f
+    private var activeOpacity: Float = 0.88f
+    private var autoGamePackages: Set<String> = emptySet()
+
+    private var lastDetectedForegroundPkg: String? = null
+    private var isChoreographerActive = false
+
+    // Real Choreographer frame timing variables (zero fake/random numbers)
+    private var windowStartNs: Long = 0L
+    private var lastFrameTimeNs: Long = 0L
+    private var frameCount: Int = 0
+    private var latestFps: Int = 0
+    private var latestFrameMs: Float = 0f
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!isChoreographerActive) return
+
+            if (lastFrameTimeNs > 0L) {
+                val deltaNs = (frameTimeNanos - lastFrameTimeNs).coerceAtLeast(1L)
+                latestFrameMs = deltaNs / 1_000_000f
+            }
+            lastFrameTimeNs = frameTimeNanos
+
+            if (windowStartNs == 0L) {
+                windowStartNs = frameTimeNanos
+                frameCount = 0
+            } else {
+                frameCount++
+                val elapsedNs = frameTimeNanos - windowStartNs
+                if (elapsedNs >= 500_000_000L) {
+                    latestFps = ((frameCount * 1_000_000_000.0) / elapsedNs).roundToInt().coerceAtLeast(0)
+                    windowStartNs = frameTimeNanos
+                    frameCount = 0
+                    updateOverlayMetrics()
+                }
+            }
+
+            choreographer.postFrameCallback(this)
+        }
+    }
+
+    private val usagePollRunnable = object : Runnable {
+        override fun run() {
+            evaluateOverlayVisibility()
+            if (autoSelectedGamesOnly && !alwaysShowNormalUse) {
+                mainHandler.postDelayed(this, USAGE_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        ensureNotificationChannel()
+        startForegroundCompat()
+        _isServiceRunning.value = true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent != null) {
+            if (intent.hasExtra(EXTRA_ALWAYS_SHOW)) {
+                alwaysShowNormalUse = intent.getBooleanExtra(EXTRA_ALWAYS_SHOW, false)
+            }
+            if (intent.hasExtra(EXTRA_AUTO_GAMES_ONLY)) {
+                autoSelectedGamesOnly = intent.getBooleanExtra(EXTRA_AUTO_GAMES_ONLY, false)
+            }
+            intent.getStringExtra(EXTRA_PRESET)?.let {
+                activePreset = FpsOverlayPreset.fromId(it)
+            }
+            if (intent.hasExtra(EXTRA_SCALE)) {
+                activeScale = intent.getFloatExtra(EXTRA_SCALE, 1.0f).coerceIn(0.65f, 1.35f)
+            }
+            if (intent.hasExtra(EXTRA_OPACITY)) {
+                activeOpacity = intent.getFloatExtra(EXTRA_OPACITY, 0.88f).coerceIn(0.50f, 1.0f)
+            }
+            intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
+                autoGamePackages = list.toSet()
+            }
+        }
+
+        if (!alwaysShowNormalUse && !autoSelectedGamesOnly) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (overlayRoot == null) {
+            createOverlayView()
+        }
+
+        applyOverlayStyling()
+        updateOverlayMetrics()
+        evaluateOverlayVisibility()
+
+        mainHandler.removeCallbacks(usagePollRunnable)
+        if (autoSelectedGamesOnly && !alwaysShowNormalUse) {
+            mainHandler.post(usagePollRunnable)
+        }
+
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopFrameTracking()
+        mainHandler.removeCallbacks(usagePollRunnable)
+        overlayRoot?.let { view ->
+            try {
+                windowManager.removeView(view)
+            } catch (_: Exception) {
+                // View already detached
+            }
+        }
+        overlayRoot = null
+        _isServiceRunning.value = false
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startForegroundCompat() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.fps_service_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.fps_service_channel_desc)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            100,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val stopIntent = Intent(this, FloatingFpsService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            101,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_shield)
+            .setContentTitle(getString(R.string.fps_notification_title))
+            .setContentText(getString(R.string.fps_notification_text))
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openPending)
+            .addAction(0, "Stop HUD", stopPending)
+            .build()
+    }
+
+    private fun createOverlayView() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+            isClickable = true
+        }
+
+        val primary = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextColor(COLOR_EMERALD)
+            includeFontPadding = false
+        }
+
+        val secondary = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#CBD5E1"))
+            includeFontPadding = false
+        }
+
+        val tertiary = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#94A3B8"))
+            includeFontPadding = false
+        }
+
+        root.addView(primary)
+        root.addView(secondary)
+        root.addView(tertiary)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dpToPx(16f)
+            y = dpToPx(96f)
+        }
+
+        root.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                val lp = layoutParams ?: return false
+                return when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = lp.x
+                        initialY = lp.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.x = initialX + (event.rawX - initialTouchX).roundToInt()
+                        lp.y = initialY + (event.rawY - initialTouchY).roundToInt()
+                        try {
+                            windowManager.updateViewLayout(root, lp)
+                        } catch (_: Exception) {
+                            // Ignore if detached during drag
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        v.performClick()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        })
+
+        overlayRoot = root
+        primaryTextView = primary
+        secondaryTextView = secondary
+        tertiaryTextView = tertiary
+        layoutParams = params
+
+        try {
+            windowManager.addView(root, params)
+        } catch (_: Exception) {
+            stopSelf()
+        }
+    }
+
+    private fun applyOverlayStyling() {
+        val root = overlayRoot ?: return
+        val primary = primaryTextView ?: return
+        val secondary = secondaryTextView ?: return
+        val tertiary = tertiaryTextView ?: return
+
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPx(
+                when (activePreset) {
+                    FpsOverlayPreset.MINI -> 20f
+                    FpsOverlayPreset.MEDIUM -> 14f
+                    FpsOverlayPreset.LARGE -> 16f
+                } * activeScale
+            ).toFloat()
+            setColor(Color.parseColor("#E60B0F17"))
+            setStroke(dpToPx(1.2f), Color.parseColor("#6600E5FF"))
+        }
+        root.background = bg
+        root.alpha = activeOpacity
+
+        val padH = dpToPx(
+            when (activePreset) {
+                FpsOverlayPreset.MINI -> 11f
+                FpsOverlayPreset.MEDIUM -> 12f
+                FpsOverlayPreset.LARGE -> 14f
+            } * activeScale
+        )
+        val padV = dpToPx(
+            when (activePreset) {
+                FpsOverlayPreset.MINI -> 6f
+                FpsOverlayPreset.MEDIUM -> 8f
+                FpsOverlayPreset.LARGE -> 10f
+            } * activeScale
+        )
+        root.setPadding(padH, padV, padH, padV)
+
+        when (activePreset) {
+            FpsOverlayPreset.MINI -> {
+                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * activeScale)
+                secondary.visibility = View.GONE
+                tertiary.visibility = View.GONE
+            }
+            FpsOverlayPreset.MEDIUM -> {
+                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * activeScale)
+                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * activeScale)
+                secondary.visibility = View.VISIBLE
+                tertiary.visibility = View.GONE
+            }
+            FpsOverlayPreset.LARGE -> {
+                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f * activeScale)
+                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * activeScale)
+                tertiary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * activeScale)
+                secondary.visibility = View.VISIBLE
+                tertiary.visibility = View.VISIBLE
+            }
+        }
+
+        layoutParams?.let { lp ->
+            try {
+                windowManager.updateViewLayout(root, lp)
+            } catch (_: Exception) {
+                // View not attached yet
+            }
+        }
+    }
+
+    private fun evaluateOverlayVisibility() {
+        val root = overlayRoot ?: return
+        val shouldShow = when {
+            alwaysShowNormalUse -> true
+            autoSelectedGamesOnly -> {
+                val fgPkg = detectForegroundPackage()
+                fgPkg != null && autoGamePackages.contains(fgPkg)
+            }
+            else -> false
+        }
+
+        if (shouldShow) {
+            if (root.visibility != View.VISIBLE) {
+                root.visibility = View.VISIBLE
+            }
+            startFrameTracking()
+        } else {
+            if (root.visibility != View.GONE) {
+                root.visibility = View.GONE
+            }
+            stopFrameTracking()
+        }
+    }
+
+    private fun detectForegroundPackage(): String? {
+        if (!HardwareTelemetry.hasUsageStatsPermission(this)) return null
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+        val now = System.currentTimeMillis()
+        val events = try {
+            usm.queryEvents(now - 6_000L, now)
+        } catch (_: Exception) {
+            return lastDetectedForegroundPkg
+        }
+
+        val event = UsageEvents.Event()
+        var latestPkg: String? = null
+        var latestTs = 0L
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val isResumed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            if (isResumed && event.timeStamp >= latestTs && !event.packageName.isNullOrBlank()) {
+                latestTs = event.timeStamp
+                latestPkg = event.packageName
+            }
+        }
+        if (latestPkg != null) {
+            lastDetectedForegroundPkg = latestPkg
+        }
+        return lastDetectedForegroundPkg
+    }
+
+    private fun startFrameTracking() {
+        if (isChoreographerActive) return
+        isChoreographerActive = true
+        windowStartNs = 0L
+        lastFrameTimeNs = 0L
+        frameCount = 0
+        choreographer.postFrameCallback(frameCallback)
+    }
+
+    private fun stopFrameTracking() {
+        if (!isChoreographerActive) return
+        isChoreographerActive = false
+        choreographer.removeFrameCallback(frameCallback)
+    }
+
+    private fun updateOverlayMetrics() {
+        val primary = primaryTextView ?: return
+        val secondary = secondaryTextView ?: return
+        val tertiary = tertiaryTextView ?: return
+
+        val refreshHz = getRealRefreshRateHz()
+        val tempC = getRealBatteryTempC()
+        val freeRamGb = getRealFreeRamGb()
+        val fpsColor = when {
+            latestFps >= 55 -> COLOR_EMERALD
+            latestFps >= 35 -> COLOR_AMBER
+            else -> COLOR_RED
+        }
+
+        primary.setTextColor(fpsColor)
+
+        when (activePreset) {
+            FpsOverlayPreset.MINI -> {
+                primary.text = "%d FPS • %.1f°C".format(latestFps, tempC)
+            }
+            FpsOverlayPreset.MEDIUM -> {
+                primary.text = "%d FPS  (%dHz)".format(latestFps, refreshHz)
+                secondary.text = "%.1f ms • %.1f°C".format(latestFrameMs, tempC)
+            }
+            FpsOverlayPreset.LARGE -> {
+                primary.text = "%d FPS  |  %dHz".format(latestFps, refreshHz)
+                secondary.text = "Frame: %.1f ms • Temp: %.1f°C".format(latestFrameMs, tempC)
+                tertiary.text = "Free RAM: %.2f GB".format(freeRamGb)
+            }
+        }
+    }
+
+    private fun getRealRefreshRateHz(): Int {
+        val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val rate = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
+        return rate.roundToInt().coerceAtLeast(30)
+    }
+
+    private fun getRealBatteryTempC(): Float {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val rawTemp = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+        return rawTemp / 10f
+    }
+
+    private fun getRealFreeRamGb(): Float {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0f
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return (info.availMem / 1_073_741_824.0).toFloat()
+    }
+
+    private fun dpToPx(dp: Float): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics).roundToInt()
+
+    companion object {
+        private const val CHANNEL_ID = "hypershield_fps_hud_channel"
+        private const val NOTIFICATION_ID = 4401
+        private const val USAGE_POLL_INTERVAL_MS = 1_000L
+
+        const val ACTION_UPDATE = "com.rahuldebnath.hypershield.fps.ACTION_UPDATE"
+        const val ACTION_STOP = "com.rahuldebnath.hypershield.fps.ACTION_STOP"
+
+        const val EXTRA_ALWAYS_SHOW = "extra_always_show"
+        const val EXTRA_AUTO_GAMES_ONLY = "extra_auto_games_only"
+        const val EXTRA_PRESET = "extra_preset"
+        const val EXTRA_SCALE = "extra_scale"
+        const val EXTRA_OPACITY = "extra_opacity"
+        const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
+
+        private val COLOR_EMERALD = Color.parseColor("#10B981")
+        private val COLOR_AMBER = Color.parseColor("#F59E0B")
+        private val COLOR_RED = Color.parseColor("#EF4444")
+
+        private val _isServiceRunning = MutableStateFlow(false)
+        val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
+
+        fun syncWithSettings(context: Context, state: HyperShieldSettingsState) {
+            val shouldRun = (state.fpsAlwaysShow || state.fpsAutoGamesOnly) &&
+                Settings.canDrawOverlays(context)
+            if (!shouldRun) {
+                stop(context)
+                return
+            }
+
+            val intent = Intent(context, FloatingFpsService::class.java).apply {
+                action = ACTION_UPDATE
+                putExtra(EXTRA_ALWAYS_SHOW, state.fpsAlwaysShow)
+                putExtra(EXTRA_AUTO_GAMES_ONLY, state.fpsAutoGamesOnly)
+                putExtra(EXTRA_PRESET, state.fpsOverlayPreset.id)
+                putExtra(EXTRA_SCALE, state.fpsOverlayScale)
+                putExtra(EXTRA_OPACITY, state.fpsOverlayOpacity)
+                putStringArrayListExtra(
+                    EXTRA_AUTO_GAME_PACKAGES,
+                    ArrayList(state.autoFpsGamePackages),
+                )
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            if (!_isServiceRunning.value) return
+            val intent = Intent(context, FloatingFpsService::class.java).apply {
+                action = ACTION_STOP
+            }
+            try {
+                context.stopService(intent)
+            } catch (_: Exception) {
+                // Ignore if already stopped
+            }
+        }
+    }
+}

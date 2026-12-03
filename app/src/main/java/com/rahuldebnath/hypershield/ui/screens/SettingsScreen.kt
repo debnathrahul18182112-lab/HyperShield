@@ -1,0 +1,344 @@
+package com.rahuldebnath.hypershield.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.R
+import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
+import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
+import com.rahuldebnath.hypershield.ui.components.ObsidianCard
+import com.rahuldebnath.hypershield.ui.components.StatusPill
+import com.rahuldebnath.hypershield.ui.theme.HyperCyan
+import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
+import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
+import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
+import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
+import com.rahuldebnath.hypershield.ui.theme.ObsidianCardElevated
+import com.rahuldebnath.hypershield.ui.theme.TextPrimary
+import com.rahuldebnath.hypershield.ui.theme.TextSecondary
+import com.rahuldebnath.hypershield.updater.UpdateInfo
+
+@Composable
+fun SettingsScreen(
+    deviceInfo: DeviceHardwareInfo,
+    updateInfo: UpdateInfo?,
+    isCheckingUpdate: Boolean,
+    updateStatusMessage: String?,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val repoUrl = "https://github.com/debnathrahul18182112-lab/HyperShield"
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBg),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Software Update Card
+        item {
+            val hasUpdate = updateInfo?.isUpdateAvailable == true
+            ObsidianCard(
+                borderColor = if (hasUpdate) HyperCyan.copy(alpha = 0.55f) else ObsidianBorder,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = "App Updates",
+                            tint = HyperCyan,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "GitHub Release Updater",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Installed: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        text = if (hasUpdate) "v${updateInfo.latestVersion} NEW" else "UP TO DATE",
+                        accentColor = if (hasUpdate) HyperCyan else HyperEmerald,
+                    )
+                }
+
+                if (!updateStatusMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = updateStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (hasUpdate) HyperCyan else TextSecondary,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = onCheckForUpdates,
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("check_updates_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HyperCyan,
+                            contentColor = Color(0xFF001F24),
+                        ),
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color(0xFF001F24),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Checking...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Check for Updates", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (hasUpdate) {
+                        OutlinedButton(
+                            onClick = onOpenUpdateDialog,
+                            modifier = Modifier.height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, HyperCyan),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "View Update",
+                                tint = HyperCyan,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("View", color = HyperCyan)
+                        }
+                    }
+                }
+            }
+        }
+
+        // About HyperShield Card
+        item {
+            ObsidianCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "About HyperShield",
+                        tint = HyperEmerald,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = "About HyperShield",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                SettingsInfoRow("Application ID", BuildConfig.APPLICATION_ID)
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsInfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsInfoRow("Detected Device", deviceInfo.deviceName)
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsInfoRow("Display Refresh", "${deviceInfo.refreshRateHz} Hz")
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsInfoRow("Platform", deviceInfo.androidVersion)
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                OutlinedButton(
+                    onClick = { SystemSettingsNavigator.openUrl(context, repoUrl) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_github_repo_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Code,
+                        contentDescription = "GitHub Repository",
+                        tint = HyperCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open GitHub Repository", color = TextPrimary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+            color = TextPrimary,
+        )
+    }
+}
+
+@Composable
+fun UpdateAvailableDialog(
+    updateInfo: UpdateInfo,
+    onDismiss: () -> Unit,
+    onDownloadClick: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianCardElevated,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = "Update Available",
+                tint = HyperCyan,
+                modifier = Modifier.size(30.dp),
+            )
+        },
+        title = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = stringResource(R.string.update_available_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                StatusPill(
+                    text = "v${updateInfo.latestVersion} (Build ${updateInfo.latestVersionCode})",
+                    accentColor = HyperCyan,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = updateInfo.releaseNotes,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = HyperEmerald.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, HyperEmerald.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "In-place update",
+                            tint = HyperEmerald,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.update_in_place_note),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = HyperEmerald,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDownloadClick,
+                modifier = Modifier.testTag("download_update_github_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HyperCyan,
+                    contentColor = Color(0xFF001F24),
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.download_update_github),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Later", color = TextSecondary)
+            }
+        },
+    )
+}

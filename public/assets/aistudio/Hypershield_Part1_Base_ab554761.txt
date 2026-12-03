@@ -1,0 +1,44 @@
+STEP 1 OF 3 — BASE APP, HOME, CLEANER, BATTERY, UPDATER & ZERO-SECRET GITHUB ACTIONS
+
+Create a clean, compilable, zero-error native Android app in Kotlin + Jetpack Compose (Material 3) for ALL Android devices (API 26–35).
+
+PROJECT SETTINGS:
+- App Name: HyperShield
+- Package Name: com.rahuldebnath.hypershield
+- App UI Language: 100% clean, professional English across all screens, labels, dialogs, and notifications
+- GitHub Repo: debnathrahul18182112-lab/HyperShield
+- Version: versionName = "1.0.0", versionCode = 1
+- SDK: minSdk = 26, compileSdk = 35, targetSdk = 35
+- Stack: Kotlin 2.0.21, AGP 8.7.3, Compose BOM 2024.10.01, Material 3, material-icons-extended, Navigation Compose, DataStore Preferences, Gradle 8.10.2 (include complete gradlew, gradlew.bat, gradle-wrapper.properties, settings.gradle.kts, build.gradle.kts, app/build.gradle.kts).
+- Theme: Dark Obsidian (#0B0F17 background, #141B26 cards, #1E293B borders) with Cyan (#00E5FF), Emerald (#10B981), Amber (#F59E0B), and Red (#EF4444).
+- Hardware Detection: NEVER hardcode any phone name or spec. Dynamically read `${Build.MANUFACTURER} ${Build.MODEL}`, real `Display.refreshRate`, `StatFs`, `BatteryManager`, and `ActivityManager`.
+
+SCREENS TO BUILD IN STEP 1:
+1. Bottom Navigation (Home, Cleaner, Battery, Tools) + Top App Bar with Settings icon and Update badge.
+2. Home Screen:
+   - Animated 0–100 circular Security Score ring with 1-tap "Optimize Now" scan checking real StatFs storage, BatteryManager health/temp, and ActivityManager RAM.
+   - 2x3 Quick Tools grid (Cleaner, Battery, App Lock, Permission Audit, App Manager, Floating FPS HUD).
+3. Cleaner Screen:
+   - Live internal storage breakdown (Used / Free / Total via StatFs) + progress bar.
+   - MediaStore scanner for Large Files (>20 MB) and Downloaded APKs (.apk) with multi-select and safe delete confirmation (`MediaStore.createDeleteRequest` on Android 11+).
+   - 1-tap button to open Android System Storage (`Settings.ACTION_INTERNAL_STORAGE_SETTINGS`).
+4. Battery Screen:
+   - Live BatteryManager telemetry: Battery %, Charging/Discharging status, Live Power in Watts (`(voltageMv * abs(currentMa)) / 1_000_000f`), Voltage (mV), Temperature (°C), Health, Technology.
+   - Power Profile selector (Power Saver, Balanced, Performance) + shortcuts to System Battery Usage & Display settings + live Device Model / CPU Cores / RAM card.
+5. Tools Screen:
+   - Add 4 clean sub-tabs (App Lock, Perms, Apps, FPS Turbo) with lightweight placeholder composables that we will implement in Step 2 and Step 3.
+6. Settings & In-App GitHub Release Update Checker:
+   - Create `remote.json` in repo root:
+     {"latestVersion":"1.0.0","latestVersionCode":1,"releaseNotes":"Initial release of HyperShield.","downloadUrl":"https://github.com/debnathrahul18182112-lab/HyperShield/releases/latest"}
+   - Implement `UpdateChecker.kt` using `HttpURLConnection` on `Dispatchers.IO`: checks `https://raw.githubusercontent.com/debnathrahul18182112-lab/HyperShield/main/remote.json` with fallback to `https://api.github.com/repos/debnathrahul18182112-lab/HyperShield/releases/latest`.
+   - Enable `buildConfig = true`. Check on startup and via Settings -> Check for Updates. If `latestVersionCode > BuildConfig.VERSION_CODE`, show Material 3 dialog with release notes, "Updates in-place — no uninstall needed" note, and "Download Update on GitHub" button.
+
+R8 & ZERO-SECRET GITHUB ACTIONS (.github/workflows/build-apk.yml):
+- In `app/build.gradle.kts`, enable `isMinifyEnabled = true`, `isShrinkResources = true` for release, and add safe `app/proguard-rules.pro`.
+- Configure release `signingConfigs` from env vars (`SIGNING_STORE_FILE`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`) with debug fallback locally.
+- Create `.github/workflows/build-apk.yml` (permissions: `contents: write`; triggers: `push` on `main`, `workflow_dispatch`, `schedule: cron: '0 0 */5 * *'`):
+  * `actions/checkout@v4`, `actions/setup-java@v4` (Temurin JDK 21), Gradle cache.
+  * Persistent keystore via `actions/cache@v4` (key `hypershield-keystore-v1`, path `.keystore/upload-key.jks`): if `secrets.KEYSTORE_BASE64` exists decode it; else if `debug.keystore.base64` exists decode it; else auto-generate PKCS12 `.keystore/upload-key.jks` once via `keytool`. Never fail on missing secrets.
+  * Accept Android SDK licenses, run `./gradlew assembleRelease --no-daemon`, rename APK to `HyperShield-v${VERSION_NAME}.apk`, upload artifact, and publish GitHub Release via `softprops/action-gh-release@v2` (skip release on cron runs).
+
+Keep code clean, concise, and 100% compilable with zero TODOs.

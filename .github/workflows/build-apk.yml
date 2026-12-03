@@ -1,0 +1,143 @@
+name: Build & Release HyperShield APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 */5 * *'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache Gradle Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Restore Persistent Upload Keystore
+        uses: actions/cache@v4
+        with:
+          path: .keystore/upload-key.jks
+          key: hypershield-keystore-v1
+
+      - name: Prepare Zero-Secret Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          mkdir -p .keystore
+          STORE_PASS="${SECRET_STORE_PASSWORD:-hypershield2026}"
+          KEY_PASS="${SECRET_KEY_PASSWORD:-$STORE_PASS}"
+          ALIAS="${SECRET_KEY_ALIAS:-upload}"
+
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Decoding upload keystore from KEYSTORE_BASE64 secret..."
+            echo "$KEYSTORE_BASE64" | base64 --decode > .keystore/upload-key.jks
+          elif [ ! -f .keystore/upload-key.jks ] && [ -f debug.keystore.base64 ]; then
+            echo "Decoding fallback keystore from debug.keystore.base64..."
+            base64 --decode debug.keystore.base64 > .keystore/upload-key.jks
+            STORE_PASS="android"
+            KEY_PASS="android"
+            ALIAS="androiddebugkey"
+          elif [ ! -f .keystore/upload-key.jks ]; then
+            echo "Auto-generating persistent PKCS12 keystore once..."
+            keytool -genkeypair -v \
+              -storetype PKCS12 \
+              -keystore .keystore/upload-key.jks \
+              -alias "$ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=HyperShield, OU=Security, O=RahulDebnath, L=India, S=WB, C=IN"
+          else
+            echo "Using cached persistent keystore .keystore/upload-key.jks"
+          fi
+
+          ABS_KEYSTORE="$(pwd)/.keystore/upload-key.jks"
+          echo "KEYSTORE_PATH=$ABS_KEYSTORE" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          echo "SIGNING_STORE_FILE=$ABS_KEYSTORE" >> "$GITHUB_ENV"
+          echo "SIGNING_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          elif [ -n "$ANDROID_SDK_ROOT" ] && [ -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
+
+      - name: Build Signed Release APK
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleRelease --no-daemon
+          else
+            gradle assembleRelease --no-daemon
+          fi
+
+      - name: Rename Release APK
+        run: |
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME="${VERSION_NAME:-1.0.0}"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+
+          APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_SOURCE" ]; then
+            echo "Error: Release APK not found!"
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$APK_SOURCE" "dist/HyperShield-v${VERSION_NAME}.apk"
+          echo "Built dist/HyperShield-v${VERSION_NAME}.apk"
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperShield-v${{ env.VERSION_NAME }}
+          path: dist/HyperShield-v${{ env.VERSION_NAME }}.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'schedule'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: HyperShield v${{ env.VERSION_NAME }}
+          body: |
+            Automated signed release build of **HyperShield v${{ env.VERSION_NAME }}**.
+
+            - Updates in-place — no uninstall needed (signed with persistent upload keystore).
+            - Zero-root real-time Floating FPS HUD, Storage Cleaner, Live Battery Telemetry, App Lock, Permission Audit, and App Manager.
+          files: dist/HyperShield-v${{ env.VERSION_NAME }}.apk
+          draft: false
+          prerelease: false

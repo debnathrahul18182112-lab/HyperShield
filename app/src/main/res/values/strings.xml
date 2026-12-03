@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">HyperShield</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_cleaner">Cleaner</string>
+    <string name="nav_battery">Battery</string>
+    <string name="nav_tools">Tools</string>
+    <string name="settings_title">Settings</string>
+    <string name="update_available_title">Update Available</string>
+    <string name="update_in_place_note">Updates in-place — no uninstall needed</string>
+    <string name="download_update_github">Download Update on GitHub</string>
+    <string name="fps_service_channel_name">Floating FPS Monitor</string>
+    <string name="fps_service_channel_desc">Displays real-time frame rate, frame time, temperature, and free RAM overlay</string>
+    <string name="fps_notification_title">HyperShield FPS HUD Active</string>
+    <string name="fps_notification_text">Monitoring real-time frame rate and device telemetry</string>
+</resources>

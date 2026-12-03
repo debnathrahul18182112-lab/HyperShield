@@ -1,0 +1,403 @@
+package com.rahuldebnath.hypershield.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
+import com.rahuldebnath.hypershield.ui.screens.BatteryScreen
+import com.rahuldebnath.hypershield.ui.screens.CleanerScreen
+import com.rahuldebnath.hypershield.ui.screens.HomeScreen
+import com.rahuldebnath.hypershield.ui.screens.QuickToolDestination
+import com.rahuldebnath.hypershield.ui.screens.SettingsScreen
+import com.rahuldebnath.hypershield.ui.screens.ToolsScreen
+import com.rahuldebnath.hypershield.ui.screens.ToolsSubTab
+import com.rahuldebnath.hypershield.ui.screens.UpdateAvailableDialog
+import com.rahuldebnath.hypershield.ui.theme.HyperCyan
+import com.rahuldebnath.hypershield.ui.theme.HyperRed
+import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
+import com.rahuldebnath.hypershield.ui.theme.ObsidianSurface
+import com.rahuldebnath.hypershield.ui.theme.TextPrimary
+import com.rahuldebnath.hypershield.ui.theme.TextSecondary
+
+const val ROUTE_HOME = "home"
+const val ROUTE_CLEANER = "cleaner"
+const val ROUTE_BATTERY = "battery"
+const val ROUTE_TOOLS = "tools"
+const val ROUTE_SETTINGS = "settings"
+
+private data class BottomNavTab(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HyperShieldApp(
+    viewModel: HyperShieldViewModel = viewModel(),
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
+
+    var selectedToolsSubTab by rememberSaveable { mutableStateOf(ToolsSubTab.FPS_TURBO) }
+
+    // Refresh permissions & telemetry whenever user returns from system settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshLiveHardware()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val deviceInfo by viewModel.deviceInfo.collectAsStateWithLifecycle()
+    val storage by viewModel.storageTelemetry.collectAsStateWithLifecycle()
+    val ram by viewModel.ramTelemetry.collectAsStateWithLifecycle()
+    val battery by viewModel.batteryTelemetry.collectAsStateWithLifecycle()
+    val report by viewModel.diagnosticReport.collectAsStateWithLifecycle()
+    val isScanningHome by viewModel.isScanningHome.collectAsStateWithLifecycle()
+    val scanStatusText by viewModel.scanStatusText.collectAsStateWithLifecycle()
+
+    val cleanableFiles by viewModel.cleanableFiles.collectAsStateWithLifecycle()
+    val isScanningFiles by viewModel.isScanningFiles.collectAsStateWithLifecycle()
+    val cleanerMessage by viewModel.cleanerMessage.collectAsStateWithLifecycle()
+
+    val permissions by viewModel.permissionsSnapshot.collectAsStateWithLifecycle()
+    val isFpsRunning by viewModel.isFpsServiceRunning.collectAsStateWithLifecycle()
+    val launcherApps by viewModel.launcherApps.collectAsStateWithLifecycle()
+    val allInstalledApps by viewModel.allInstalledApps.collectAsStateWithLifecycle()
+    val isLoadingApps by viewModel.isLoadingApps.collectAsStateWithLifecycle()
+    val showSystemApps by viewModel.showSystemApps.collectAsStateWithLifecycle()
+    val auditedApps by viewModel.auditedApps.collectAsStateWithLifecycle()
+    val isAuditingPermissions by viewModel.isAuditingPermissions.collectAsStateWithLifecycle()
+
+    val updateInfo by viewModel.updateInfo.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val updateStatusMessage by viewModel.updateStatusMessage.collectAsStateWithLifecycle()
+
+    val hasUpdateAvailable = updateInfo?.isUpdateAvailable == true
+
+    val bottomTabs = listOf(
+        BottomNavTab(ROUTE_HOME, R.string.nav_home, Icons.Rounded.Shield, Icons.Outlined.Shield, "nav_home"),
+        BottomNavTab(ROUTE_CLEANER, R.string.nav_cleaner, Icons.Rounded.CleaningServices, Icons.Outlined.CleaningServices, "nav_cleaner"),
+        BottomNavTab(ROUTE_BATTERY, R.string.nav_battery, Icons.Rounded.BatteryChargingFull, Icons.Outlined.BatteryChargingFull, "nav_battery"),
+        BottomNavTab(ROUTE_TOOLS, R.string.nav_tools, Icons.Rounded.Build, Icons.Outlined.Build, "nav_tools"),
+    )
+
+    fun navigateToTopTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    if (showUpdateDialog && updateInfo != null) {
+        UpdateAvailableDialog(
+            updateInfo = updateInfo!!,
+            onDismiss = { viewModel.dismissUpdateDialog() },
+            onDownloadClick = {
+                viewModel.dismissUpdateDialog()
+                SystemSettingsNavigator.openUrl(context, updateInfo!!.downloadUrl)
+            },
+        )
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg),
+        containerColor = ObsidianBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = ObsidianSurface,
+                    titleContentColor = TextPrimary,
+                    navigationIconContentColor = TextPrimary,
+                    actionIconContentColor = TextPrimary,
+                ),
+                navigationIcon = {
+                    if (currentRoute == ROUTE_SETTINGS) {
+                        IconButton(
+                            onClick = { navController.popBackStack() },
+                            modifier = Modifier.testTag("settings_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (currentRoute != ROUTE_SETTINGS) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(HyperCyan.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = "HyperShield",
+                                    tint = HyperCyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
+                        Text(
+                            text = when (currentRoute) {
+                                ROUTE_SETTINGS -> stringResource(R.string.settings_title)
+                                ROUTE_CLEANER -> "Storage Cleaner"
+                                ROUTE_BATTERY -> "Battery Telemetry"
+                                ROUTE_TOOLS -> "Security Tools"
+                                else -> stringResource(R.string.app_name)
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                },
+                actions = {
+                    if (currentRoute != ROUTE_SETTINGS) {
+                        IconButton(
+                            onClick = { navController.navigate(ROUTE_SETTINGS) },
+                            modifier = Modifier.testTag("top_bar_settings_button"),
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (hasUpdateAvailable) {
+                                        Badge(containerColor = HyperRed)
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Settings",
+                                    tint = if (hasUpdateAvailable) HyperCyan else TextPrimary,
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            if (currentRoute != ROUTE_SETTINGS) {
+                NavigationBar(
+                    containerColor = ObsidianSurface,
+                    tonalElevation = 0.dp,
+                ) {
+                    bottomTabs.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { navigateToTopTab(tab.route) },
+                            modifier = Modifier.testTag(tab.testTag),
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = stringResource(tab.labelRes),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(tab.labelRes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = HyperCyan,
+                                selectedTextColor = HyperCyan,
+                                indicatorColor = HyperCyan.copy(alpha = 0.14f),
+                                unselectedIconColor = TextSecondary,
+                                unselectedTextColor = TextSecondary,
+                            ),
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = ROUTE_HOME,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            composable(ROUTE_HOME) {
+                HomeScreen(
+                    deviceInfo = deviceInfo,
+                    report = report,
+                    isScanning = isScanningHome,
+                    scanStatusText = scanStatusText,
+                    onOptimizeClick = { viewModel.runOptimizeScan() },
+                    onQuickToolClick = { dest ->
+                        when (dest) {
+                            QuickToolDestination.CLEANER -> navigateToTopTab(ROUTE_CLEANER)
+                            QuickToolDestination.BATTERY -> navigateToTopTab(ROUTE_BATTERY)
+                            QuickToolDestination.APP_LOCK -> {
+                                selectedToolsSubTab = ToolsSubTab.APP_LOCK
+                                navigateToTopTab(ROUTE_TOOLS)
+                            }
+                            QuickToolDestination.PERMISSION_AUDIT -> {
+                                selectedToolsSubTab = ToolsSubTab.PERMS
+                                navigateToTopTab(ROUTE_TOOLS)
+                            }
+                            QuickToolDestination.APP_MANAGER -> {
+                                selectedToolsSubTab = ToolsSubTab.APPS
+                                navigateToTopTab(ROUTE_TOOLS)
+                            }
+                            QuickToolDestination.FLOATING_FPS -> {
+                                selectedToolsSubTab = ToolsSubTab.FPS_TURBO
+                                navigateToTopTab(ROUTE_TOOLS)
+                            }
+                        }
+                    },
+                )
+            }
+
+            composable(ROUTE_CLEANER) {
+                CleanerScreen(
+                    storage = storage,
+                    files = cleanableFiles,
+                    isScanning = isScanningFiles,
+                    statusMessage = cleanerMessage,
+                    onRefreshScan = { viewModel.scanCleanableFiles() },
+                    onDeleteLegacy = { uris -> viewModel.deleteLegacyFiles(uris) },
+                    onModernDeleteCompleted = { count -> viewModel.onModernDeleteCompleted(count) },
+                    onClearMessage = { viewModel.clearCleanerMessage() },
+                )
+            }
+
+            composable(ROUTE_BATTERY) {
+                BatteryScreen(
+                    battery = battery,
+                    deviceInfo = deviceInfo,
+                    ram = ram,
+                    selectedProfile = settings.powerProfile,
+                    onSelectProfile = { viewModel.selectPowerProfile(it) },
+                )
+            }
+
+            composable(ROUTE_TOOLS) {
+                ToolsScreen(
+                    selectedTab = selectedToolsSubTab,
+                    onSelectTab = { selectedToolsSubTab = it },
+                    settings = settings,
+                    permissions = permissions,
+                    deviceInfo = deviceInfo,
+                    isFpsServiceRunning = isFpsRunning,
+                    launcherApps = launcherApps,
+                    allInstalledApps = allInstalledApps,
+                    isLoadingApps = isLoadingApps,
+                    showSystemApps = showSystemApps,
+                    auditedApps = auditedApps,
+                    isAuditingPermissions = isAuditingPermissions,
+                    onToggleAlwaysShow = { viewModel.setFpsAlwaysShow(it) },
+                    onToggleAutoGamesOnly = { viewModel.setFpsAutoGamesOnly(it) },
+                    onSelectPreset = { viewModel.setFpsOverlayPreset(it) },
+                    onChangeScale = { viewModel.setFpsOverlayScale(it) },
+                    onChangeOpacity = { viewModel.setFpsOverlayOpacity(it) },
+                    onAddGame = { viewModel.addSelectedGame(it) },
+                    onRemoveGame = { viewModel.removeSelectedGame(it) },
+                    onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },
+                    onRefreshPermissions = { viewModel.refreshLiveHardware() },
+                    onSaveAppLockPin = { viewModel.saveAppLockPin(it) },
+                    onVerifyAppLockPin = { viewModel.verifyAppLockPin(it) },
+                    onToggleBiometric = { viewModel.setAppLockBiometricEnabled(it) },
+                    onToggleLockedApp = { pkg, locked -> viewModel.toggleLockedApp(pkg, locked) },
+                    onRefreshAudit = { viewModel.runPermissionAudit() },
+                    onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
+                    onRefreshApps = { viewModel.loadInstalledApps() },
+                )
+            }
+
+            composable(ROUTE_SETTINGS) {
+                SettingsScreen(
+                    deviceInfo = deviceInfo,
+                    updateInfo = updateInfo,
+                    isCheckingUpdate = isCheckingUpdate,
+                    updateStatusMessage = updateStatusMessage,
+                    onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
+                    onOpenUpdateDialog = { viewModel.openUpdateDialogIfAvailable() },
+                )
+            }
+        }
+    }
+}
