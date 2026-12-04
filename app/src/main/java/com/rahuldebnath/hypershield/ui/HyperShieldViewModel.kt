@@ -297,10 +297,18 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun setFpsEdgeSidebarEnabled(enabled: Boolean) {
+    fun setSidebarAlwaysShow(enabled: Boolean) {
         viewModelScope.launch {
-            preferences.setFpsEdgeSidebarEnabled(enabled)
-            val updated = settings.value.copy(fpsEdgeSidebarEnabled = enabled)
+            preferences.setSidebarAlwaysShow(enabled)
+            val updated = settings.value.copy(sidebarAlwaysShow = enabled)
+            FloatingFpsService.syncWithSettings(appContext, updated)
+        }
+    }
+
+    fun setSidebarAutoGamesOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setSidebarAutoGamesOnly(enabled)
+            val updated = settings.value.copy(sidebarAutoGamesOnly = enabled)
             FloatingFpsService.syncWithSettings(appContext, updated)
         }
     }
@@ -313,7 +321,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 fpsOverlayWidthDp = preset.defaultWidthDp,
                 fpsOverlayHeightDp = preset.defaultHeightDp,
             )
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -326,7 +334,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         opacity: Float,
     ) {
         val current = settings.value
-        if (!current.fpsAlwaysShow && !current.fpsAutoGamesOnly && !current.fpsEdgeSidebarEnabled) return
+        if (!current.hasAnyOverlayEnabled) return
         val preview = current.copy(
             fpsOverlayWidthDp = widthDp.coerceIn(
                 HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
@@ -356,7 +364,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setFpsOverlayWidthDp(clamped)
             val updated = settings.value.copy(fpsOverlayWidthDp = clamped)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -370,7 +378,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setFpsOverlayHeightDp(clamped)
             val updated = settings.value.copy(fpsOverlayHeightDp = clamped)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -384,7 +392,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setFpsOverlayScale(clamped)
             val updated = settings.value.copy(fpsOverlayScale = clamped)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -398,7 +406,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setFpsOverlayOpacity(clamped)
             val updated = settings.value.copy(fpsOverlayOpacity = clamped)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -410,7 +418,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         opacity: Float,
     ) {
         val current = settings.value
-        if (!current.fpsAlwaysShow && !current.fpsAutoGamesOnly && !current.fpsEdgeSidebarEnabled) return
+        if (!current.hasAnyOverlayEnabled) return
         val preview = current.copy(
             edgeHandleWidthDp = widthDp.coerceIn(
                 HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP,
@@ -436,7 +444,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setEdgeHandleWidthDp(clamped)
             val updated = settings.value.copy(edgeHandleWidthDp = clamped)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -450,7 +458,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setEdgeHandleHeightDp(clamped)
             val updated = settings.value.copy(edgeHandleHeightDp = clamped)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -464,7 +472,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setEdgeHandleOpacity(clamped)
             val updated = settings.value.copy(edgeHandleOpacity = clamped)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -474,7 +482,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setLockHudPosition(locked)
             val updated = settings.value.copy(lockHudPosition = locked)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -489,7 +497,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setTelemetryRefreshIntervalMs(valid)
             val updated = settings.value.copy(telemetryRefreshIntervalMs = valid)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -499,7 +507,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setThermalAlertEnabled(enabled)
             val updated = settings.value.copy(thermalAlertEnabled = enabled)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -514,7 +522,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setThermalAlertThresholdC(valid)
             val updated = settings.value.copy(thermalAlertThresholdC = valid)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -524,7 +532,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setShowLiveNetSpeed(enabled)
             val updated = settings.value.copy(showLiveNetSpeed = enabled)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -540,7 +548,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 enabled = enabled,
                 targetPercent = updated.smartChargeTargetPercent,
             )
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -561,7 +569,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 enabled = updated.smartChargeAlarmEnabled,
                 targetPercent = valid,
             )
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -574,7 +582,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 selectedGamePackages = settings.value.selectedGamePackages + packageName,
                 autoFpsGamePackages = settings.value.autoFpsGamePackages + packageName,
             )
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -587,7 +595,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 selectedGamePackages = settings.value.selectedGamePackages - packageName,
                 autoFpsGamePackages = settings.value.autoFpsGamePackages - packageName,
             )
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
@@ -602,7 +610,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 settings.value.autoFpsGamePackages - packageName
             }
             val updated = settings.value.copy(autoFpsGamePackages = nextSet)
-            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+            if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }

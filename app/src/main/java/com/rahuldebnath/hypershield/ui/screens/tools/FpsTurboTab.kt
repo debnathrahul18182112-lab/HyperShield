@@ -121,7 +121,8 @@ fun FpsTurboTab(
     launcherApps: List<InstalledAppEntry>,
     onToggleAlwaysShow: (Boolean) -> Unit,
     onToggleAutoGamesOnly: (Boolean) -> Unit,
-    onToggleEdgeSidebar: (Boolean) -> Unit,
+    onToggleSidebarAlwaysShow: (Boolean) -> Unit,
+    onToggleSidebarAutoGamesOnly: (Boolean) -> Unit,
     onSelectPreset: (FpsOverlayPreset) -> Unit,
     onPreviewOverlayAppearance: (widthDp: Int, heightDp: Int, scale: Float, opacity: Float) -> Unit,
     onChangeWidthDp: (Int) -> Unit,
@@ -592,47 +593,6 @@ fun FpsTurboTab(
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF002116),
                             checkedTrackColor = HyperEmerald,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // In-Game Edge Sidebar Handle Toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Show In-Game Edge Sidebar Handle",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary,
-                        )
-                        Text(
-                            text = "Displays a sleek left-edge cyan bar to open HyperShield HUD",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.fpsEdgeSidebarEnabled,
-                        onCheckedChange = { checked ->
-                            if (checked && !permissions.hasOverlay) {
-                                localPermissionHint = "Grant 'Display over other apps' first to display the Edge Sidebar Handle."
-                                SystemSettingsNavigator.openOverlayPermissionSettings(context)
-                            } else {
-                                localPermissionHint = null
-                                if (checked) requestNotificationIfNeeded()
-                                onToggleEdgeSidebar(checked)
-                            }
-                        },
-                        modifier = Modifier.testTag("fps_edge_sidebar_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF001F24),
-                            checkedTrackColor = HyperCyan,
                         ),
                     )
                 }
@@ -1287,6 +1247,125 @@ fun FpsTurboTab(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Floating Sidebar Dual Display Modes Card (matching FPS Dual Display Modes layout & colors)
+        item {
+            ObsidianCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Dual Display Modes",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Control Normal Use and Selected Games independently",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = "SIDEBAR",
+                        accentColor = HyperCyan,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Toggle 1 (Cyan): Always Show (Normal Use)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Always Show (Normal Use)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = "Keep floating Sidebar visible everywhere during normal phone use",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.sidebarAlwaysShow,
+                        onCheckedChange = { checked ->
+                            if (checked && !permissions.hasOverlay) {
+                                localPermissionHint = "Grant 'Display over other apps' first, then return to enable Always Show."
+                                SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                            } else {
+                                localPermissionHint = null
+                                if (checked) requestNotificationIfNeeded()
+                                onToggleSidebarAlwaysShow(checked)
+                            }
+                        },
+                        modifier = Modifier.testTag("sidebar_always_show_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF001F24),
+                            checkedTrackColor = HyperCyan,
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Toggle 2 (Green): Only Selected Games (Auto)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Only Selected Games (Auto)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = "Auto-shows ONLY when a checked game is in foreground, hides on exit",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.sidebarAutoGamesOnly,
+                        onCheckedChange = { checked ->
+                            when {
+                                checked && !permissions.hasOverlay -> {
+                                    localPermissionHint = "Grant 'Display over other apps' first so the Floating Sidebar can render over games."
+                                    SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                                }
+                                checked && !permissions.hasUsageAccess -> {
+                                    localPermissionHint = "Grant 'Usage Access' so HyperShield can detect when your selected games open."
+                                    SystemSettingsNavigator.openUsageAccessSettings(context)
+                                }
+                                else -> {
+                                    localPermissionHint = null
+                                    if (checked) requestNotificationIfNeeded()
+                                    onToggleSidebarAutoGamesOnly(checked)
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("sidebar_auto_games_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF002116),
+                            checkedTrackColor = HyperEmerald,
+                        ),
+                    )
                 }
             }
         }

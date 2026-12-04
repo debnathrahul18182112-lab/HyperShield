@@ -86,7 +86,8 @@ class FloatingFpsService : Service() {
 
     private var alwaysShowNormalUse: Boolean = false
     private var autoSelectedGamesOnly: Boolean = false
-    private var showEdgeSidebarHandle: Boolean = true
+    private var sidebarAlwaysShow: Boolean = false
+    private var sidebarAutoGamesOnly: Boolean = false
     private var activePreset: FpsOverlayPreset = FpsOverlayPreset.MINI
     private var activeWidthDp: Int = HyperShieldSettingsState.DEFAULT_OVERLAY_WIDTH_DP
     private var activeHeightDp: Int = HyperShieldSettingsState.DEFAULT_OVERLAY_HEIGHT_DP
@@ -163,10 +164,16 @@ class FloatingFpsService : Service() {
         }
     }
 
+    private fun hasAnyOverlayEnabled(): Boolean =
+        alwaysShowNormalUse || autoSelectedGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly
+
+    private fun needsUsagePolling(): Boolean =
+        autoSelectedGamesOnly || sidebarAutoGamesOnly
+
     private val usagePollRunnable = object : Runnable {
         override fun run() {
             evaluateOverlayVisibility()
-            if (autoSelectedGamesOnly) {
+            if (needsUsagePolling()) {
                 mainHandler.postDelayed(this, USAGE_POLL_INTERVAL_MS)
             }
         }
@@ -208,7 +215,7 @@ class FloatingFpsService : Service() {
         // Fast path for live UI slider / toggle updates once initial DataStore state is already loaded
         if (intent != null && intent.action == ACTION_UPDATE && hasLoadedInitialState) {
             applyIntentExtras(intent)
-            if (!alwaysShowNormalUse && !autoSelectedGamesOnly && !showEdgeSidebarHandle) {
+            if (!hasAnyOverlayEnabled()) {
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -218,7 +225,7 @@ class FloatingFpsService : Service() {
                 mainHandler.removeCallbacks(applyStylingRunnable)
                 mainHandler.post(applyStylingRunnable)
                 mainHandler.removeCallbacks(usagePollRunnable)
-                if (autoSelectedGamesOnly) {
+                if (needsUsagePolling()) {
                     mainHandler.post(usagePollRunnable)
                 }
             }
@@ -250,8 +257,11 @@ class FloatingFpsService : Service() {
         if (intent.hasExtra(EXTRA_AUTO_GAMES_ONLY)) {
             autoSelectedGamesOnly = intent.getBooleanExtra(EXTRA_AUTO_GAMES_ONLY, autoSelectedGamesOnly)
         }
-        if (intent.hasExtra(EXTRA_SHOW_EDGE_SIDEBAR)) {
-            showEdgeSidebarHandle = intent.getBooleanExtra(EXTRA_SHOW_EDGE_SIDEBAR, showEdgeSidebarHandle)
+        if (intent.hasExtra(EXTRA_SIDEBAR_ALWAYS_SHOW)) {
+            sidebarAlwaysShow = intent.getBooleanExtra(EXTRA_SIDEBAR_ALWAYS_SHOW, sidebarAlwaysShow)
+        }
+        if (intent.hasExtra(EXTRA_SIDEBAR_AUTO_GAMES_ONLY)) {
+            sidebarAutoGamesOnly = intent.getBooleanExtra(EXTRA_SIDEBAR_AUTO_GAMES_ONLY, sidebarAutoGamesOnly)
         }
         intent.getStringExtra(EXTRA_PRESET)?.let {
             activePreset = FpsOverlayPreset.fromId(it)
@@ -351,7 +361,7 @@ class FloatingFpsService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (alwaysShowNormalUse || autoSelectedGamesOnly || showEdgeSidebarHandle) {
+        if (hasAnyOverlayEnabled()) {
             scheduleRestartBroadcast()
         }
     }
@@ -400,7 +410,8 @@ class FloatingFpsService : Service() {
     private fun applySettingsState(state: HyperShieldSettingsState) {
         alwaysShowNormalUse = state.fpsAlwaysShow
         autoSelectedGamesOnly = state.fpsAutoGamesOnly
-        showEdgeSidebarHandle = state.fpsEdgeSidebarEnabled
+        sidebarAlwaysShow = state.sidebarAlwaysShow
+        sidebarAutoGamesOnly = state.sidebarAutoGamesOnly
         activePreset = state.fpsOverlayPreset
         activeWidthDp = state.fpsOverlayWidthDp.coerceIn(
             HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
@@ -447,7 +458,7 @@ class FloatingFpsService : Service() {
     }
 
     private fun activateOrStopOverlay() {
-        if (!alwaysShowNormalUse && !autoSelectedGamesOnly && !showEdgeSidebarHandle) {
+        if (!hasAnyOverlayEnabled()) {
             stopSelf()
             return
         }
@@ -474,7 +485,7 @@ class FloatingFpsService : Service() {
         evaluateOverlayVisibility()
 
         mainHandler.removeCallbacks(usagePollRunnable)
-        if (autoSelectedGamesOnly) {
+        if (needsUsagePolling()) {
             mainHandler.post(usagePollRunnable)
         }
     }
@@ -906,22 +917,19 @@ class FloatingFpsService : Service() {
     }
 
     private fun evaluateOverlayVisibility() {
-        if (autoSelectedGamesOnly) {
+        if (needsUsagePolling()) {
             pollSelectedGameLifecycle()
         }
 
-        // All 3 toggles work independently:
-        // 1) FPS Pill shows whenever Always Show is ON, or Auto Games is ON and a selected game is active.
+        // FPS Dual Display Modes (independent):
+        // Show FPS Pill whenever Always Show is ON, or Only Selected Games is ON and a checked game is foreground.
         val showFpsPill = alwaysShowNormalUse || (autoSelectedGamesOnly && activeSelectedGamePkg != null)
 
-        // 2) Edge Handle shows whenever its toggle is ON:
-        //    - follows Selected Games mode when Always Show is OFF and Auto Games is ON
-        //    - otherwise always visible (when Always Show is ON, or when both FPS toggles are OFF)
-        val showEdgeHandle = showEdgeSidebarHandle && when {
-            alwaysShowNormalUse -> true
-            autoSelectedGamesOnly -> activeSelectedGamePkg != null
-            else -> true
-        }
+        // Floating Sidebar Dual Display Modes (independent):
+        // - Always Show ON (with or without Auto Games): visible everywhere without flickering across app switches.
+        // - Always Show OFF + Auto Games ON: visible ONLY when a checked game is foreground, hidden on exit.
+        // - Both OFF: hidden completely.
+        val showEdgeHandle = sidebarAlwaysShow || (sidebarAutoGamesOnly && activeSelectedGamePkg != null)
 
         overlayRoot?.let { root ->
             val targetVisibility = if (showFpsPill) View.VISIBLE else View.GONE
@@ -1215,7 +1223,8 @@ class FloatingFpsService : Service() {
 
         const val EXTRA_ALWAYS_SHOW = "extra_always_show"
         const val EXTRA_AUTO_GAMES_ONLY = "extra_auto_games_only"
-        const val EXTRA_SHOW_EDGE_SIDEBAR = "extra_show_edge_sidebar"
+        const val EXTRA_SIDEBAR_ALWAYS_SHOW = "extra_sidebar_always_show"
+        const val EXTRA_SIDEBAR_AUTO_GAMES_ONLY = "extra_sidebar_auto_games_only"
         const val EXTRA_PRESET = "extra_preset"
         const val EXTRA_WIDTH_DP = "extra_width_dp"
         const val EXTRA_HEIGHT_DP = "extra_height_dp"
@@ -1249,8 +1258,7 @@ class FloatingFpsService : Service() {
         }
 
         fun syncWithSettings(context: Context, state: HyperShieldSettingsState) {
-            val wantsService = state.fpsAlwaysShow || state.fpsAutoGamesOnly || state.fpsEdgeSidebarEnabled
-            if (!wantsService) {
+            if (!state.hasAnyOverlayEnabled) {
                 _lastOverlayError.value = null
                 stop(context)
                 return
@@ -1266,7 +1274,8 @@ class FloatingFpsService : Service() {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_ALWAYS_SHOW, state.fpsAlwaysShow)
                 putExtra(EXTRA_AUTO_GAMES_ONLY, state.fpsAutoGamesOnly)
-                putExtra(EXTRA_SHOW_EDGE_SIDEBAR, state.fpsEdgeSidebarEnabled)
+                putExtra(EXTRA_SIDEBAR_ALWAYS_SHOW, state.sidebarAlwaysShow)
+                putExtra(EXTRA_SIDEBAR_AUTO_GAMES_ONLY, state.sidebarAutoGamesOnly)
                 putExtra(EXTRA_PRESET, state.fpsOverlayPreset.id)
                 putExtra(EXTRA_WIDTH_DP, state.fpsOverlayWidthDp)
                 putExtra(EXTRA_HEIGHT_DP, state.fpsOverlayHeightDp)

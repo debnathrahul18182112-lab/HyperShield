@@ -37,7 +37,8 @@ enum class FpsOverlayPreset(
 data class HyperShieldSettingsState(
     val fpsAlwaysShow: Boolean = false,
     val fpsAutoGamesOnly: Boolean = false,
-    val fpsEdgeSidebarEnabled: Boolean = true,
+    val sidebarAlwaysShow: Boolean = false,
+    val sidebarAutoGamesOnly: Boolean = false,
     val fpsOverlayPreset: FpsOverlayPreset = FpsOverlayPreset.MINI,
     val fpsOverlayWidthDp: Int = DEFAULT_OVERLAY_WIDTH_DP,
     val fpsOverlayHeightDp: Int = DEFAULT_OVERLAY_HEIGHT_DP,
@@ -58,6 +59,9 @@ data class HyperShieldSettingsState(
     val lastSecurityScore: Int = -1,
     val lastScanTimestamp: Long = 0L,
 ) {
+    val hasAnyOverlayEnabled: Boolean
+        get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly
+
     companion object {
         const val MIN_OVERLAY_WIDTH_DP = 130
         const val MAX_OVERLAY_WIDTH_DP = 300
@@ -102,6 +106,8 @@ class HyperShieldPreferences(private val context: Context) {
         val FPS_ALWAYS_SHOW = booleanPreferencesKey("fps_always_show")
         val FPS_AUTO_GAMES_ONLY = booleanPreferencesKey("fps_auto_games_only")
         val FPS_EDGE_SIDEBAR_ENABLED = booleanPreferencesKey("fps_edge_sidebar_enabled")
+        val SIDEBAR_ALWAYS_SHOW = booleanPreferencesKey("sidebar_always_show")
+        val SIDEBAR_AUTO_GAMES_ONLY = booleanPreferencesKey("sidebar_auto_games_only")
         val FPS_OVERLAY_PRESET = stringPreferencesKey("fps_overlay_preset")
         val FPS_OVERLAY_WIDTH_DP = intPreferencesKey("fps_overlay_width_dp")
         val FPS_OVERLAY_HEIGHT_DP = intPreferencesKey("fps_overlay_height_dp")
@@ -132,10 +138,27 @@ class HyperShieldPreferences(private val context: Context) {
         val storedChargeTarget = prefs[Keys.SMART_CHARGE_TARGET_PERCENT]
             ?: HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
 
+        val fpsAlways = prefs[Keys.FPS_ALWAYS_SHOW] ?: false
+        val fpsAutoGames = prefs[Keys.FPS_AUTO_GAMES_ONLY] ?: false
+        val legacySidebar = prefs[Keys.FPS_EDGE_SIDEBAR_ENABLED]
+        val hasSidebarDualKeys = prefs[Keys.SIDEBAR_ALWAYS_SHOW] != null ||
+            prefs[Keys.SIDEBAR_AUTO_GAMES_ONLY] != null
+        val sidebarAlways = if (hasSidebarDualKeys) {
+            prefs[Keys.SIDEBAR_ALWAYS_SHOW] ?: false
+        } else {
+            legacySidebar == true && fpsAlways
+        }
+        val sidebarAutoGames = if (hasSidebarDualKeys) {
+            prefs[Keys.SIDEBAR_AUTO_GAMES_ONLY] ?: false
+        } else {
+            legacySidebar == true && fpsAutoGames
+        }
+
         HyperShieldSettingsState(
-            fpsAlwaysShow = prefs[Keys.FPS_ALWAYS_SHOW] ?: false,
-            fpsAutoGamesOnly = prefs[Keys.FPS_AUTO_GAMES_ONLY] ?: false,
-            fpsEdgeSidebarEnabled = prefs[Keys.FPS_EDGE_SIDEBAR_ENABLED] ?: true,
+            fpsAlwaysShow = fpsAlways,
+            fpsAutoGamesOnly = fpsAutoGames,
+            sidebarAlwaysShow = sidebarAlways,
+            sidebarAutoGamesOnly = sidebarAutoGames,
             fpsOverlayPreset = preset,
             fpsOverlayWidthDp = (prefs[Keys.FPS_OVERLAY_WIDTH_DP] ?: preset.defaultWidthDp)
                 .coerceIn(
@@ -211,8 +234,18 @@ class HyperShieldPreferences(private val context: Context) {
         context.hyperShieldDataStore.edit { it[Keys.FPS_AUTO_GAMES_ONLY] = enabled }
     }
 
-    suspend fun setFpsEdgeSidebarEnabled(enabled: Boolean) {
-        context.hyperShieldDataStore.edit { it[Keys.FPS_EDGE_SIDEBAR_ENABLED] = enabled }
+    suspend fun setSidebarAlwaysShow(enabled: Boolean) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.SIDEBAR_ALWAYS_SHOW] = enabled
+            it[Keys.FPS_EDGE_SIDEBAR_ENABLED] = enabled || (it[Keys.SIDEBAR_AUTO_GAMES_ONLY] ?: false)
+        }
+    }
+
+    suspend fun setSidebarAutoGamesOnly(enabled: Boolean) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.SIDEBAR_AUTO_GAMES_ONLY] = enabled
+            it[Keys.FPS_EDGE_SIDEBAR_ENABLED] = (it[Keys.SIDEBAR_ALWAYS_SHOW] ?: false) || enabled
+        }
     }
 
     suspend fun setFpsOverlayPreset(preset: FpsOverlayPreset) {
