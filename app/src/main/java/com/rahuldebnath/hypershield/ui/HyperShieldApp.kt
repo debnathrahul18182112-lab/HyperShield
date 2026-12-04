@@ -1,15 +1,20 @@
 package com.rahuldebnath.hypershield.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.BatteryChargingFull
@@ -24,6 +29,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +37,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -38,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,7 +69,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.rahuldebnath.hypershield.hardware.RiskLevel
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
+import com.rahuldebnath.hypershield.ui.components.HyperPrimaryGradient
 import com.rahuldebnath.hypershield.ui.screens.BatteryScreen
 import com.rahuldebnath.hypershield.ui.screens.CleanerScreen
 import com.rahuldebnath.hypershield.ui.screens.HomeScreen
@@ -71,8 +81,12 @@ import com.rahuldebnath.hypershield.ui.screens.ToolsScreen
 import com.rahuldebnath.hypershield.ui.screens.ToolsSubTab
 import com.rahuldebnath.hypershield.ui.screens.UpdateAvailableDialog
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
+import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
+import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
+import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
+import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
 import com.rahuldebnath.hypershield.ui.theme.ObsidianSurface
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
@@ -146,6 +160,10 @@ fun HyperShieldApp(
     val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
 
     val hasUpdateAvailable = updateInfo?.isUpdateAvailable == true
+    val cleanableTotalBytes = remember(cleanableFiles) { cleanableFiles.sumOf { it.sizeBytes } }
+    val highRiskAppCount = remember(auditedApps) { auditedApps.count { it.riskLevel == RiskLevel.HIGH } }
+    val installedAppCount = allInstalledApps.size
+    val armedGamesCount = settings.autoFpsGamePackages.size
 
     val bottomTabs = listOf(
         BottomNavTab(ROUTE_HOME, R.string.nav_home, Icons.Rounded.Shield, Icons.Outlined.Shield, "nav_home"),
@@ -185,115 +203,151 @@ fun HyperShieldApp(
         containerColor = ObsidianBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ObsidianSurface,
-                    titleContentColor = TextPrimary,
-                    navigationIconContentColor = TextPrimary,
-                    actionIconContentColor = TextPrimary,
-                ),
-                navigationIcon = {
-                    if (currentRoute == ROUTE_SETTINGS) {
-                        IconButton(
-                            onClick = { navController.popBackStack() },
-                            modifier = Modifier.testTag("settings_back_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = ObsidianBg,
+                        titleContentColor = TextPrimary,
+                        navigationIconContentColor = TextPrimary,
+                        actionIconContentColor = TextPrimary,
+                    ),
+                    navigationIcon = {
+                        if (currentRoute == ROUTE_SETTINGS) {
+                            IconButton(
+                                onClick = { navController.popBackStack() },
+                                modifier = Modifier.testTag("settings_back_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                )
+                            }
                         }
-                    }
-                },
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (currentRoute != ROUTE_SETTINGS) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(HyperPrimaryGradient),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shield,
+                                        contentDescription = "HyperShield",
+                                        tint = Color(0xFF001B20),
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        text = "${deviceInfo.deviceName} • ${deviceInfo.refreshRateHz}Hz",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Settings & Updater",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                )
+                            }
+                        }
+                    },
+                    actions = {
                         if (currentRoute != ROUTE_SETTINGS) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(HyperCyan.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Shield,
-                                    contentDescription = "HyperShield",
-                                    tint = HyperCyan,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                        }
-                        Text(
-                            text = when (currentRoute) {
-                                ROUTE_SETTINGS -> stringResource(R.string.settings_title)
-                                ROUTE_CLEANER -> "Storage Cleaner"
-                                ROUTE_BATTERY -> "Battery Telemetry"
-                                ROUTE_TOOLS -> "Security Tools"
-                                else -> stringResource(R.string.app_name)
-                            },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                },
-                actions = {
-                    if (currentRoute != ROUTE_SETTINGS) {
-                        IconButton(
-                            onClick = { navController.navigate(ROUTE_SETTINGS) },
-                            modifier = Modifier.testTag("top_bar_settings_button"),
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (hasUpdateAvailable) {
-                                        Badge(containerColor = HyperRed)
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = ObsidianInnerRow,
+                                    border = BorderStroke(1.dp, ObsidianBorder),
+                                ) {
+                                    Text(
+                                        text = "${battery.levelPercent}%",
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = HyperEmerald,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { navController.navigate(ROUTE_SETTINGS) },
+                                    modifier = Modifier.testTag("top_bar_settings_button"),
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (hasUpdateAvailable) {
+                                                Badge(containerColor = HyperRed)
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Settings,
+                                            contentDescription = "Settings",
+                                            tint = if (hasUpdateAvailable) HyperCyan else TextSecondary,
+                                        )
                                     }
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "Settings",
-                                    tint = if (hasUpdateAvailable) HyperCyan else TextPrimary,
-                                )
+                                }
                             }
                         }
-                    }
-                },
-            )
+                    },
+                )
+                HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
+            }
         },
         bottomBar = {
             if (currentRoute != ROUTE_SETTINGS) {
-                NavigationBar(
-                    containerColor = ObsidianSurface,
-                    tonalElevation = 0.dp,
-                ) {
-                    bottomTabs.forEach { tab ->
-                        val selected = currentRoute == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { navigateToTopTab(tab.route) },
-                            modifier = Modifier.testTag(tab.testTag),
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = stringResource(tab.labelRes),
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(tab.labelRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = HyperCyan,
-                                selectedTextColor = HyperCyan,
-                                indicatorColor = HyperCyan.copy(alpha = 0.14f),
-                                unselectedIconColor = TextSecondary,
-                                unselectedTextColor = TextSecondary,
-                            ),
-                        )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
+                    NavigationBar(
+                        containerColor = ObsidianSurface,
+                        tonalElevation = 0.dp,
+                    ) {
+                        bottomTabs.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateToTopTab(tab.route) },
+                                modifier = Modifier.testTag(tab.testTag),
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = HyperCyan,
+                                    selectedTextColor = HyperCyan,
+                                    indicatorColor = HyperCyan.copy(alpha = 0.14f),
+                                    unselectedIconColor = TextSecondary,
+                                    unselectedTextColor = TextSecondary,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -312,6 +366,10 @@ fun HyperShieldApp(
                     report = report,
                     isScanning = isScanningHome,
                     scanStatusText = scanStatusText,
+                    cleanableTotalBytes = cleanableTotalBytes,
+                    highRiskAppCount = highRiskAppCount,
+                    installedAppCount = installedAppCount,
+                    armedGamesCount = armedGamesCount,
                     onOptimizeClick = { viewModel.runOptimizeScan() },
                     onQuickToolClick = { dest ->
                         when (dest) {

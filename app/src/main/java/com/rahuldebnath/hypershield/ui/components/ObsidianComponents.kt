@@ -8,13 +8,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,7 +36,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,11 +47,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
+import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
 import com.rahuldebnath.hypershield.ui.theme.ObsidianCard
 import com.rahuldebnath.hypershield.ui.theme.ObsidianCardElevated
+import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
+
+val HyperPrimaryGradient: Brush = Brush.horizontalGradient(
+    colors = listOf(HyperCyan, HyperEmerald),
+)
 
 @Composable
 fun ObsidianCard(
@@ -57,7 +69,7 @@ fun ObsidianCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(1.dp, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -67,6 +79,113 @@ fun ObsidianCard(
                 .fillMaxWidth()
                 .padding(contentPadding),
             content = content,
+        )
+    }
+}
+
+@Composable
+fun ObsidianInnerSurface(
+    modifier: Modifier = Modifier,
+    borderColor: Color = ObsidianBorder,
+    containerColor: Color = ObsidianInnerRow,
+    cornerRadius: Dp = 14.dp,
+    contentPaddingHorizontal: Dp = 14.dp,
+    contentPaddingVertical: Dp = 12.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = contentPaddingHorizontal, vertical = contentPaddingVertical),
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun HyperGradientButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 50.dp,
+    cornerRadius: Dp = 14.dp,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(shape)
+            .background(HyperPrimaryGradient)
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun HyperGradientProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = 8.dp,
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(50))
+            .background(ObsidianBorder),
+    ) {
+        if (clamped > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(clamped)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(HyperPrimaryGradient),
+            )
+        }
+    }
+}
+
+@Composable
+fun HyperFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selectedColor: Color = HyperCyan,
+    selectedContentColor: Color = Color(0xFF001B20),
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(50),
+        color = if (selected) selectedColor else ObsidianCard,
+        border = BorderStroke(1.dp, if (selected) selectedColor else ObsidianBorder),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) selectedContentColor else TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
         )
     }
 }

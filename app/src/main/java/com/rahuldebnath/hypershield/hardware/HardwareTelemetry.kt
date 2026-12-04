@@ -54,6 +54,7 @@ data class BatteryTelemetry(
     val healthLabel: String,
     val isHealthy: Boolean,
     val technology: String,
+    val estimatedTimeLabel: String = "--",
 )
 
 data class SecurityDiagnosticReport(
@@ -198,6 +199,14 @@ object HardwareTelemetry {
         val tech = intent?.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)
             ?.takeIf { it.isNotBlank() } ?: "Li-ion"
 
+        val estimatedTimeLabel = computeRealBatteryTimeEstimate(
+            batteryManager = batteryManager,
+            isCharging = isCharging,
+            levelPercent = percent,
+            currentMa = currentMa,
+            healthLabel = healthLabel,
+        )
+
         return BatteryTelemetry(
             levelPercent = percent,
             isCharging = isCharging,
@@ -210,7 +219,50 @@ object HardwareTelemetry {
             healthLabel = healthLabel,
             isHealthy = isHealthy,
             technology = tech,
+            estimatedTimeLabel = estimatedTimeLabel,
         )
+    }
+
+    private fun computeRealBatteryTimeEstimate(
+        batteryManager: BatteryManager?,
+        isCharging: Boolean,
+        levelPercent: Int,
+        currentMa: Float,
+        healthLabel: String,
+    ): String {
+        if (isCharging) {
+            if (levelPercent >= 100) return "Full"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val remainingMs = try {
+                    batteryManager?.computeChargeTimeRemaining() ?: -1L
+                } catch (_: Exception) {
+                    -1L
+                }
+                if (remainingMs > 0L) {
+                    val totalMins = (remainingMs / 60_000L).coerceAtLeast(1L)
+                    val hrs = totalMins / 60L
+                    val mins = totalMins % 60L
+                    return if (hrs > 0L) "${hrs}h ${mins}m" else "${mins}m"
+                }
+            }
+            return "Charging"
+        }
+
+        val chargeCounterUah = try {
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        val absCurrentMa = abs(currentMa)
+        if (chargeCounterUah > 0 && absCurrentMa >= 40f) {
+            val remainingMah = chargeCounterUah / 1000f
+            val hoursFloat = (remainingMah / absCurrentMa).coerceIn(0.1f, 99f)
+            val totalMins = (hoursFloat * 60f).roundToInt().coerceAtLeast(1)
+            val hrs = totalMins / 60
+            val mins = totalMins % 60
+            return if (hrs > 0) "${hrs}h ${mins}m" else "${mins}m"
+        }
+        return healthLabel
     }
 
     fun runDiagnosticScan(context: Context): SecurityDiagnosticReport {

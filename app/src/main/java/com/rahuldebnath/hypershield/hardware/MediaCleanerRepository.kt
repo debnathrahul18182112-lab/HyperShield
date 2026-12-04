@@ -9,8 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class CleanableCategory(val label: String) {
-    LARGE_FILE("Large File"),
-    APK_PACKAGE("APK Package"),
+    LARGE_FILE("LARGE"),
+    APK_PACKAGE("APK"),
+    TEMP_FILE("TEMP"),
 }
 
 data class CleanableFileItem(
@@ -45,8 +46,22 @@ object MediaCleanerRepository {
             }
         }.toTypedArray()
 
-        val selection = "${MediaStore.MediaColumns.SIZE} >= ? OR LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?"
-        val selectionArgs = arrayOf(LARGE_FILE_THRESHOLD_BYTES.toString(), "%.apk")
+        val selection = buildString {
+            append("${MediaStore.MediaColumns.SIZE} >= ?")
+            append(" OR LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?")
+            append(" OR LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?")
+            append(" OR LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?")
+            append(" OR LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?")
+            append(" OR LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?")
+        }
+        val selectionArgs = arrayOf(
+            LARGE_FILE_THRESHOLD_BYTES.toString(),
+            "%.apk",
+            "%.tmp",
+            "%.temp",
+            "%.log",
+            "%.bak",
+        )
         val sortOrder = "${MediaStore.MediaColumns.SIZE} DESC"
 
         for (collectionUri in urisToQuery) {
@@ -74,14 +89,24 @@ object MediaCleanerRepository {
                         val name = cursor.getString(nameCol)?.takeIf { it.isNotBlank() } ?: continue
                         val size = cursor.getLong(sizeCol)
                         if (size <= 0L) continue
-                        val isApk = name.endsWith(".apk", ignoreCase = true)
-                        if (!isApk && size < LARGE_FILE_THRESHOLD_BYTES) continue
+                        val lowerName = name.lowercase()
+                        val isApk = lowerName.endsWith(".apk")
+                        val isTemp = lowerName.endsWith(".tmp") ||
+                            lowerName.endsWith(".temp") ||
+                            lowerName.endsWith(".log") ||
+                            lowerName.endsWith(".bak")
+                        if (!isApk && !isTemp && size < LARGE_FILE_THRESHOLD_BYTES) continue
 
                         val itemUri = ContentUris.withAppendedId(collectionUri, id)
                         val relPath = if (relPathCol >= 0) {
                             cursor.getString(relPathCol).orEmpty().trimEnd('/')
                         } else {
                             "Internal Storage"
+                        }
+                        val category = when {
+                            isApk -> CleanableCategory.APK_PACKAGE
+                            isTemp -> CleanableCategory.TEMP_FILE
+                            else -> CleanableCategory.LARGE_FILE
                         }
                         results[id] = CleanableFileItem(
                             id = id,
@@ -90,7 +115,7 @@ object MediaCleanerRepository {
                             sizeBytes = size,
                             relativePath = relPath.ifBlank { "Internal Storage" },
                             dateModifiedSec = cursor.getLong(dateCol),
-                            category = if (isApk) CleanableCategory.APK_PACKAGE else CleanableCategory.LARGE_FILE,
+                            category = category,
                         )
                     }
                 }

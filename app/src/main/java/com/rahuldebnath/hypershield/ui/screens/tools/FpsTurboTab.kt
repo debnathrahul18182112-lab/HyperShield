@@ -32,20 +32,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NetworkCheck
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
@@ -95,8 +87,9 @@ import com.rahuldebnath.hypershield.hardware.InstalledAppEntry
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.PermissionSnapshot
 import com.rahuldebnath.hypershield.ui.components.AppIconThumbnail
+import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
 import com.rahuldebnath.hypershield.ui.components.ObsidianCard
-import com.rahuldebnath.hypershield.ui.components.SectionHeader
+import com.rahuldebnath.hypershield.ui.components.ObsidianInnerSurface
 import com.rahuldebnath.hypershield.ui.components.StatusPill
 import com.rahuldebnath.hypershield.ui.theme.HyperAmber
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
@@ -105,7 +98,9 @@ import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
+import com.rahuldebnath.hypershield.ui.theme.ObsidianCard as ObsidianCardColor
 import com.rahuldebnath.hypershield.ui.theme.ObsidianCardElevated
+import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 import kotlin.math.roundToInt
@@ -253,6 +248,9 @@ fun FpsTurboTab(
             )
         }.sortedBy { it.appName.lowercase() }
     }
+    val armedGamesCount = remember(selectedGames, settings.autoFpsGamePackages) {
+        selectedGames.count { settings.autoFpsGamePackages.contains(it.packageName) }
+    }
 
     if (showAddGamePicker) {
         AddGamePickerDialog(
@@ -267,57 +265,15 @@ fun FpsTurboTab(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBg),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Status Banner Card
-        item {
-            ObsidianCard(
-                borderColor = if (isFpsServiceRunning) HyperEmerald.copy(alpha = 0.5f) else ObsidianBorder,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Speed,
-                            contentDescription = "FPS Turbo",
-                            tint = if (isFpsServiceRunning) HyperEmerald else HyperCyan,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Column {
-                            Text(
-                                text = "Display FPS / Hz HUD (Zero-Root)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "Live display/compositor frame rate • ${deviceInfo.refreshRateHz}Hz Panel",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                            )
-                        }
-                    }
-                    StatusPill(
-                        text = if (isFpsServiceRunning) "ACTIVE" else "STANDBY",
-                        accentColor = if (isFpsServiceRunning) HyperEmerald else TextSecondary,
-                    )
-                }
-            }
-        }
-
         // Graceful Permission / Fallback Notice Banner
         val activeBanner = overlayNotice ?: localPermissionHint
         if (!activeBanner.isNullOrBlank()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = HyperAmber.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, HyperAmber.copy(alpha = 0.45f)),
                     modifier = Modifier
@@ -356,636 +312,571 @@ fun FpsTurboTab(
             }
         }
 
-        // Permission Helper Cards
+        // 1. Floating FPS Display Modes Card (matching reference design)
         item {
-            SectionHeader(
-                title = "Required Permissions",
-                subtitle = "Zero root or ADB needed — uses standard Android permissions",
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PermissionHelperRow(
-                    icon = Icons.Rounded.Layers,
-                    title = "Display over other apps",
-                    subtitle = "Draws the draggable FPS HUD on top of games and apps",
-                    isGranted = permissions.hasOverlay,
-                    buttonTestTag = "fps_grant_overlay_button",
-                    onGrantClick = { SystemSettingsNavigator.openOverlayPermissionSettings(context) },
-                )
-                PermissionHelperRow(
-                    icon = Icons.Rounded.QueryStats,
-                    title = "Usage Access",
-                    subtitle = "Detects selected games in real time for Auto-Game mode",
-                    isGranted = permissions.hasUsageAccess,
-                    buttonTestTag = "fps_grant_usage_button",
-                    onGrantClick = { SystemSettingsNavigator.openUsageAccessSettings(context) },
-                )
-            }
-        }
-
-        // Play-Protect-Safe Background Survival Controls (Battery Unrestricted + Conditional Xiaomi/Redmi/Poco Autostart)
-        item {
-            val isXiaomiOem = remember { HardwareTelemetry.isXiaomiOemDevice() }
             ObsidianCard(
-                borderColor = if (permissions.isBatteryUnrestricted) {
-                    HyperEmerald.copy(alpha = 0.5f)
-                } else {
-                    HyperCyan.copy(alpha = 0.45f)
-                },
+                borderColor = if (isFpsServiceRunning) HyperCyan.copy(alpha = 0.35f) else ObsidianBorder,
+                contentPadding = 16.dp,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BatteryChargingFull,
-                            contentDescription = "Background Survival",
-                            tint = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
-                            modifier = Modifier.size(22.dp),
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Floating FPS Display Modes",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
                         )
-                        Column {
+                        Text(
+                            text = "Zero-root Display FPS / Hz • ${deviceInfo.refreshRateHz}Hz Panel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = if (isFpsServiceRunning) "ACTIVE" else "STANDBY",
+                        accentColor = if (isFpsServiceRunning) HyperEmerald else TextSecondary,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Mode A: Always Show (Normal Use)
+                ObsidianInnerSurface {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Background Survival",
+                                text = "Always Show (Normal Use)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Prevent Android from sleeping the Floating FPS HUD and Edge Sidebar during gameplay.",
+                                text = "Shows Display FPS overlay everywhere during normal phone use",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                             )
                         }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    StatusPill(
-                        text = if (permissions.isBatteryUnrestricted) "UNRESTRICTED" else "OPTIMIZED",
-                        accentColor = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperAmber,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = { SystemSettingsNavigator.openBatteryOptimizationSettings(context) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("fps_battery_unrestricted_button"),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
-                            contentColor = Color(0xFF001F24),
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BatteryChargingFull,
-                            contentDescription = "Battery Unrestricted",
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (permissions.isBatteryUnrestricted) "Battery Unrestricted" else "Set Unrestricted",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    if (isXiaomiOem) {
-                        OutlinedButton(
-                            onClick = { SystemSettingsNavigator.openXiaomiAutostartSettings(context) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("fps_oem_autostart_button"),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.65f)),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = "OEM Autostart",
-                                tint = HyperCyan,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "OEM Autostart",
-                                color = HyperCyan,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Dual Independent Mode Switches
-        item {
-            ObsidianCard {
-                Text(
-                    text = "Dual Display Modes",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Control Normal Use and Selected Games independently",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Mode A: Always Show (Normal Use)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Always Show (Normal Use)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary,
-                        )
-                        Text(
-                            text = "Keep floating FPS visible everywhere during normal phone use",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.fpsAlwaysShow,
-                        onCheckedChange = { checked ->
-                            if (checked && !permissions.hasOverlay) {
-                                localPermissionHint = "Grant 'Display over other apps' first, then return to enable Always Show."
-                                SystemSettingsNavigator.openOverlayPermissionSettings(context)
-                            } else {
-                                localPermissionHint = null
-                                if (checked) requestNotificationIfNeeded()
-                                onToggleAlwaysShow(checked)
-                            }
-                        },
-                        modifier = Modifier.testTag("fps_always_show_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF001F24),
-                            checkedTrackColor = HyperCyan,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Mode B: Only Selected Games (Auto)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Only Selected Games (Auto)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary,
-                        )
-                        Text(
-                            text = "Auto-shows ONLY when a checked game is in foreground, hides on exit",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.fpsAutoGamesOnly,
-                        onCheckedChange = { checked ->
-                            when {
-                                checked && !permissions.hasOverlay -> {
-                                    localPermissionHint = "Grant 'Display over other apps' first so the FPS HUD can render over games."
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.fpsAlwaysShow,
+                            onCheckedChange = { checked ->
+                                if (checked && !permissions.hasOverlay) {
+                                    localPermissionHint = "Grant 'Display over other apps' first, then return to enable Always Show."
                                     SystemSettingsNavigator.openOverlayPermissionSettings(context)
-                                }
-                                checked && !permissions.hasUsageAccess -> {
-                                    localPermissionHint = "Grant 'Usage Access' so HyperShield can detect when your selected games open."
-                                    SystemSettingsNavigator.openUsageAccessSettings(context)
-                                }
-                                else -> {
+                                } else {
                                     localPermissionHint = null
                                     if (checked) requestNotificationIfNeeded()
-                                    onToggleAutoGamesOnly(checked)
+                                    onToggleAlwaysShow(checked)
                                 }
-                            }
-                        },
-                        modifier = Modifier.testTag("fps_auto_games_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF002116),
-                            checkedTrackColor = HyperEmerald,
-                        ),
-                    )
-                }
-            }
-        }
-
-        // Adjustable Size, Presets, Opacity & DND Controls
-        item {
-            ObsidianCard {
-                Text(
-                    text = "HUD Appearance & Size",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Applied live without restarting the floating HUD",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Live Preview Box matching the real floating overlay dimensions & style
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ObsidianBg)
-                        .padding(horizontal = 8.dp, vertical = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val previewW = sliderWidthDp.dp.coerceAtMost(maxWidth)
-                    val previewH = sliderHeightDp.dp
-                    val padV = if (sliderHeightDp <= 68f) 6.dp else 8.dp
-                    val showPreviewSparkline = settings.fpsOverlayPreset != FpsOverlayPreset.MINI &&
-                        sliderHeightDp >= if (settings.fpsOverlayPreset == FpsOverlayPreset.LARGE) 86f else 74f
-
-                    Surface(
-                        modifier = Modifier
-                            .width(previewW)
-                            .height(previewH)
-                            .alpha(sliderOpacity),
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xE60B0F17),
-                        border = BorderStroke(1.5.dp, Color(0x8000E5FF)),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp, vertical = padV),
-                            verticalArrangement = if (showPreviewSparkline) {
-                                Arrangement.spacedBy(2.dp)
-                            } else {
-                                Arrangement.Center
                             },
-                        ) {
-                            val previewNetSuffix = if (settings.showLiveNetSpeed) " • ↓ 124 KB/s" else ""
-                            when (settings.fpsOverlayPreset) {
-                                FpsOverlayPreset.MINI -> {
-                                    Text(
-                                        text = "${deviceInfo.refreshRateHz} FPS/Hz • 34.2°C$previewNetSuffix",
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (13f * sliderScale).sp,
-                                        ),
-                                        color = HyperEmerald,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                FpsOverlayPreset.MEDIUM -> {
-                                    Text(
-                                        text = "Display: ${deviceInfo.refreshRateHz} FPS / ${deviceInfo.refreshRateHz}Hz",
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (14f * sliderScale).sp,
-                                        ),
-                                        color = HyperEmerald,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "8.3 ms • 34.2°C$previewNetSuffix",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (11f * sliderScale).sp,
-                                        ),
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                FpsOverlayPreset.LARGE -> {
-                                    Text(
-                                        text = "Display FPS: ${deviceInfo.refreshRateHz} / ${deviceInfo.refreshRateHz}Hz",
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (14.5f * sliderScale).sp,
-                                        ),
-                                        color = HyperEmerald,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "Frame: 8.3 ms • Temp: 34.2°C",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (11f * sliderScale).sp,
-                                        ),
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (settings.showLiveNetSpeed) {
-                                            "RAM: 4.12 GB • ↓ 124 KB/s"
-                                        } else {
-                                            "Free RAM: 4.12 GB"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (10.5f * sliderScale).sp,
-                                        ),
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                            modifier = Modifier.testTag("fps_always_show_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = HyperCyan,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianCardColor,
+                                uncheckedBorderColor = ObsidianBorder,
+                            ),
+                        )
+                    }
+                }
 
-                            if (showPreviewSparkline) {
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f),
-                                ) {
-                                    val w = size.width
-                                    val h = size.height
-                                    if (w > 12f && h > 8f) {
-                                        drawRoundRect(
-                                            color = Color(0xFF0F172A),
-                                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                                        )
-                                        drawLine(
-                                            color = Color(0x2694A3B8),
-                                            start = Offset(4.dp.toPx(), h * 0.5f),
-                                            end = Offset(w - 4.dp.toPx(), h * 0.5f),
-                                            strokeWidth = 1.dp.toPx(),
-                                        )
-                                        val pts = listOf(0.74f, 0.80f, 0.78f, 0.88f, 0.85f, 0.92f, 0.90f, 0.95f)
-                                        val pad = 5.dp.toPx()
-                                        val stepX = (w - pad * 2f) / (pts.size - 1)
-                                        val path = Path()
-                                        pts.forEachIndexed { idx, norm ->
-                                            val x = pad + idx * stepX
-                                            val y = (h - pad) - norm * (h - pad * 2f)
-                                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                                        }
-                                        drawPath(
-                                            path = path,
-                                            color = HyperEmerald,
-                                            style = Stroke(
-                                                width = 2.dp.toPx(),
-                                                cap = StrokeCap.Round,
-                                                join = StrokeJoin.Round,
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Mode B: Only Selected Games (Auto)
+                ObsidianInnerSurface {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Only Selected Games (Auto)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = HyperEmerald,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Hidden in normal use; auto-shows when a selected game opens",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.fpsAutoGamesOnly,
+                            onCheckedChange = { checked ->
+                                when {
+                                    checked && !permissions.hasOverlay -> {
+                                        localPermissionHint = "Grant 'Display over other apps' first so the FPS HUD can render over games."
+                                        SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                                    }
+                                    checked && !permissions.hasUsageAccess -> {
+                                        localPermissionHint = "Grant 'Usage Access' so HyperShield can detect when your selected games open."
+                                        SystemSettingsNavigator.openUsageAccessSettings(context)
+                                    }
+                                    else -> {
+                                        localPermissionHint = null
+                                        if (checked) requestNotificationIfNeeded()
+                                        onToggleAutoGamesOnly(checked)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("fps_auto_games_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = HyperEmerald,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianCardColor,
+                                uncheckedBorderColor = ObsidianBorder,
+                            ),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // FPS Meter Size & Style Inner Container
+                ObsidianInnerSurface {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "FPS Meter Size & Style",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "${(sliderScale * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = HyperCyan,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Live Overlay Preview
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ObsidianBg)
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val previewW = sliderWidthDp.dp.coerceAtMost(maxWidth)
+                        val previewH = sliderHeightDp.dp
+                        val padV = if (sliderHeightDp <= 68f) 6.dp else 8.dp
+                        val showPreviewSparkline = settings.fpsOverlayPreset != FpsOverlayPreset.MINI &&
+                            sliderHeightDp >= if (settings.fpsOverlayPreset == FpsOverlayPreset.LARGE) 86f else 74f
+
+                        Surface(
+                            modifier = Modifier
+                                .width(previewW)
+                                .height(previewH)
+                                .alpha(sliderOpacity),
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xE60B0F17),
+                            border = BorderStroke(1.5.dp, Color(0x8000E5FF)),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp, vertical = padV),
+                                verticalArrangement = if (showPreviewSparkline) {
+                                    Arrangement.spacedBy(2.dp)
+                                } else {
+                                    Arrangement.Center
+                                },
+                            ) {
+                                val previewNetSuffix = if (settings.showLiveNetSpeed) " • ↓ 124 KB/s" else ""
+                                when (settings.fpsOverlayPreset) {
+                                    FpsOverlayPreset.MINI -> {
+                                        Text(
+                                            text = "${deviceInfo.refreshRateHz} FPS/Hz • 34.2°C$previewNetSuffix",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = (13f * sliderScale).sp,
                                             ),
+                                            color = HyperEmerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
+                                    }
+                                    FpsOverlayPreset.MEDIUM -> {
+                                        Text(
+                                            text = "Display: ${deviceInfo.refreshRateHz} FPS / ${deviceInfo.refreshRateHz}Hz",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = (14f * sliderScale).sp,
+                                            ),
+                                            color = HyperEmerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "8.3 ms • 34.2°C$previewNetSuffix",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = (11f * sliderScale).sp,
+                                            ),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    FpsOverlayPreset.LARGE -> {
+                                        Text(
+                                            text = "Display FPS: ${deviceInfo.refreshRateHz} / ${deviceInfo.refreshRateHz}Hz",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = (14.5f * sliderScale).sp,
+                                            ),
+                                            color = HyperEmerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "Frame: 8.3 ms • Temp: 34.2°C",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = (11f * sliderScale).sp,
+                                            ),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (settings.showLiveNetSpeed) {
+                                                "RAM: 4.12 GB • ↓ 124 KB/s"
+                                            } else {
+                                                "Free RAM: 4.12 GB"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = (10.5f * sliderScale).sp,
+                                            ),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                if (showPreviewSparkline) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                    ) {
+                                        val w = size.width
+                                        val h = size.height
+                                        if (w > 12f && h > 8f) {
+                                            drawRoundRect(
+                                                color = Color(0xFF0F172A),
+                                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                                            )
+                                            drawLine(
+                                                color = Color(0x2694A3B8),
+                                                start = Offset(4.dp.toPx(), h * 0.5f),
+                                                end = Offset(w - 4.dp.toPx(), h * 0.5f),
+                                                strokeWidth = 1.dp.toPx(),
+                                            )
+                                            val pts = listOf(0.74f, 0.80f, 0.78f, 0.88f, 0.85f, 0.92f, 0.90f, 0.95f)
+                                            val pad = 5.dp.toPx()
+                                            val stepX = (w - pad * 2f) / (pts.size - 1)
+                                            val path = Path()
+                                            pts.forEachIndexed { idx, norm ->
+                                                val x = pad + idx * stepX
+                                                val y = (h - pad) - norm * (h - pad * 2f)
+                                                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                            }
+                                            drawPath(
+                                                path = path,
+                                                color = HyperEmerald,
+                                                style = Stroke(
+                                                    width = 2.dp.toPx(),
+                                                    cap = StrokeCap.Round,
+                                                    join = StrokeJoin.Round,
+                                                ),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Solid Cyan Segmented Size Preset Buttons
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FpsOverlayPreset.entries.forEach { preset ->
+                            val selected = settings.fpsOverlayPreset == preset
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectPreset(preset) }
+                                    .testTag("fps_preset_${preset.id.lowercase()}"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) HyperCyan else ObsidianCardColor,
+                                border = BorderStroke(1.dp, if (selected) HyperCyan else ObsidianBorder),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) Color(0xFF001B20) else TextSecondary,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Scale & Opacity Sliders
+                    LabeledCyanSlider(
+                        label = "Scale",
+                        valueLabel = "${(sliderScale * 100).roundToInt()}%",
+                        value = sliderScale,
+                        onValueChange = { value ->
+                            sliderScale = value
+                            pushThrottledPreview(scale = value)
+                        },
+                        onValueChangeFinished = { onChangeScale(sliderScale) },
+                        valueRange = HyperShieldSettingsState.MIN_OVERLAY_SCALE..HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+                        testTag = "fps_scale_slider",
+                    )
+
+                    LabeledCyanSlider(
+                        label = "Opacity",
+                        valueLabel = "${(sliderOpacity * 100).roundToInt()}%",
+                        value = sliderOpacity,
+                        onValueChange = { value ->
+                            sliderOpacity = value
+                            pushThrottledPreview(opacity = value)
+                        },
+                        onValueChangeFinished = { onChangeOpacity(sliderOpacity) },
+                        valueRange = HyperShieldSettingsState.MIN_OVERLAY_OPACITY..HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+                        testTag = "fps_opacity_slider",
+                    )
+
+                    LabeledCyanSlider(
+                        label = "Overlay Width",
+                        valueLabel = "${sliderWidthDp.roundToInt()} dp",
+                        value = sliderWidthDp,
+                        onValueChange = { value ->
+                            sliderWidthDp = value
+                            pushThrottledPreview(widthDp = value)
+                        },
+                        onValueChangeFinished = { onChangeWidthDp(sliderWidthDp.roundToInt()) },
+                        valueRange = HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP.toFloat()..
+                            HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP.toFloat(),
+                        testTag = "fps_width_slider",
+                    )
+
+                    LabeledCyanSlider(
+                        label = "Overlay Height",
+                        valueLabel = "${sliderHeightDp.roundToInt()} dp",
+                        value = sliderHeightDp,
+                        onValueChange = { value ->
+                            sliderHeightDp = value
+                            pushThrottledPreview(heightDp = value)
+                        },
+                        onValueChangeFinished = { onChangeHeightDp(sliderHeightDp.roundToInt()) },
+                        valueRange = HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP.toFloat()..
+                            HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP.toFloat(),
+                        testTag = "fps_height_slider",
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Size Preset Buttons
+                // Compact Lock Position & Net Speed Toggle Pills matching reference video
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FpsOverlayPreset.entries.forEach { preset ->
-                        val selected = settings.fpsOverlayPreset == preset
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectPreset(preset) }
-                                .testTag("fps_preset_${preset.id.lowercase()}"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) HyperCyan.copy(alpha = 0.18f) else ObsidianCardElevated,
-                            border = BorderStroke(1.dp, if (selected) HyperCyan else ObsidianBorder),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) HyperCyan else TextSecondary,
-                                    maxLines = 1,
-                                )
+                    CompactPillToggleTile(
+                        label = "Lock Position",
+                        enabled = settings.lockHudPosition,
+                        onClick = { onToggleLockHudPosition(!settings.lockHudPosition) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fps_lock_position_switch"),
+                    )
+                    CompactPillToggleTile(
+                        label = "Net Speed",
+                        enabled = settings.showLiveNetSpeed,
+                        onClick = { onToggleLiveNetSpeed(!settings.showLiveNetSpeed) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fps_net_speed_switch"),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Telemetry Refresh Rate Selector (0.5s / 1s / 2s)
+                ObsidianInnerSurface {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Telemetry Refresh Rate",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS.forEach { intervalMs ->
+                                val selected = settings.telemetryRefreshIntervalMs == intervalMs
+                                val label = when (intervalMs) {
+                                    500L -> "0.5s"
+                                    1_000L -> "1s"
+                                    else -> "2s"
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onSelectTelemetryRefreshMs(intervalMs) }
+                                        .testTag("fps_refresh_rate_$intervalMs"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) HyperCyan else ObsidianCardColor,
+                                    border = BorderStroke(1.dp, if (selected) HyperCyan else ObsidianBorder),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = if (selected) Color(0xFF001B20) else TextSecondary,
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // 1. Overlay Width Slider (130dp to 300dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Overlay Width",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "${sliderWidthDp.roundToInt()} dp",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Slider(
-                    value = sliderWidthDp,
-                    onValueChange = { value ->
-                        sliderWidthDp = value
-                        pushThrottledPreview(widthDp = value)
-                    },
-                    onValueChangeFinished = {
-                        onChangeWidthDp(sliderWidthDp.roundToInt())
-                    },
-                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP.toFloat()..
-                        HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP.toFloat(),
-                    modifier = Modifier.testTag("fps_width_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HyperCyan,
-                        activeTrackColor = HyperCyan,
-                        inactiveTrackColor = ObsidianBorder,
-                    ),
-                )
-
-                // 2. Overlay Height Slider (56dp to 180dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Overlay Height",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "${sliderHeightDp.roundToInt()} dp",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Slider(
-                    value = sliderHeightDp,
-                    onValueChange = { value ->
-                        sliderHeightDp = value
-                        pushThrottledPreview(heightDp = value)
-                    },
-                    onValueChangeFinished = {
-                        onChangeHeightDp(sliderHeightDp.roundToInt())
-                    },
-                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP.toFloat()..
-                        HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP.toFloat(),
-                    modifier = Modifier.testTag("fps_height_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HyperCyan,
-                        activeTrackColor = HyperCyan,
-                        inactiveTrackColor = ObsidianBorder,
-                    ),
-                )
-
-                // 3. Text & Content Scale Slider (0.70f to 1.35f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Text & Content Scale",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "${(sliderScale * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Slider(
-                    value = sliderScale,
-                    onValueChange = { value ->
-                        sliderScale = value
-                        pushThrottledPreview(scale = value)
-                    },
-                    onValueChangeFinished = {
-                        onChangeScale(sliderScale)
-                    },
-                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_SCALE..
-                        HyperShieldSettingsState.MAX_OVERLAY_SCALE,
-                    modifier = Modifier.testTag("fps_scale_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HyperCyan,
-                        activeTrackColor = HyperCyan,
-                        inactiveTrackColor = ObsidianBorder,
-                    ),
-                )
-
-                // 4. Overlay Opacity Slider (0.40f to 1.0f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Overlay Opacity",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "${(sliderOpacity * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Slider(
-                    value = sliderOpacity,
-                    onValueChange = { value ->
-                        sliderOpacity = value
-                        pushThrottledPreview(opacity = value)
-                    },
-                    onValueChangeFinished = {
-                        onChangeOpacity(sliderOpacity)
-                    },
-                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_OPACITY..
-                        HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
-                    modifier = Modifier.testTag("fps_opacity_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HyperCyan,
-                        activeTrackColor = HyperCyan,
-                        inactiveTrackColor = ObsidianBorder,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Do Not Disturb Toggle
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ObsidianCardElevated,
-                    border = BorderStroke(1.dp, ObsidianBorder),
+                // Thermal Alert Row + Threshold Chips (42°C / 44°C / 46°C)
+                ObsidianInnerSurface(
+                    borderColor = if (settings.thermalAlertEnabled) HyperRed.copy(alpha = 0.4f) else ObsidianBorder,
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Text(
+                            text = "Thermal Alert (>${settings.thermalAlertThresholdC}°C Red + Vibe)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DoNotDisturbOn,
-                                contentDescription = "Do Not Disturb",
-                                tint = HyperAmber,
-                                modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = settings.thermalAlertEnabled,
+                            onCheckedChange = onToggleThermalAlert,
+                            modifier = Modifier.testTag("fps_thermal_alert_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = HyperRed,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianCardColor,
+                                uncheckedBorderColor = ObsidianBorder,
+                            ),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C.forEach { thresholdC ->
+                            val selected = settings.thermalAlertThresholdC == thresholdC
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSelectThermalThresholdC(thresholdC) }
+                                    .testTag("fps_thermal_threshold_$thresholdC"),
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) HyperRed else ObsidianCardColor,
+                                border = BorderStroke(1.dp, if (selected) HyperRed else ObsidianBorder),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "$thresholdC°C",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = if (selected) Color.White else TextSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Do Not Disturb while gaming Row
+                ObsidianInnerSurface {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Do Not Disturb while gaming",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            Column {
+                            if (!permissions.hasDndAccess) {
                                 Text(
-                                    text = "Do Not Disturb",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary,
-                                )
-                                Text(
-                                    text = if (permissions.hasDndAccess) {
-                                        "Silence alerts while gaming"
-                                    } else {
-                                        "Tap toggle to grant DND Policy access"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "Tap switch to grant DND Policy access",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Switch(
                             checked = permissions.isDndActive,
                             onCheckedChange = { enable ->
@@ -994,8 +885,11 @@ fun FpsTurboTab(
                             },
                             modifier = Modifier.testTag("fps_dnd_switch"),
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF281800),
-                                checkedTrackColor = HyperAmber,
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = HyperEmerald,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianCardColor,
+                                uncheckedBorderColor = ObsidianBorder,
                             ),
                         )
                     }
@@ -1003,412 +897,145 @@ fun FpsTurboTab(
             }
         }
 
-        // HUD Position Lock, Telemetry Refresh Rate, Thermal Alert & Live Net Speed Card
+        // 2. Sidebar Dual Display Modes + Handle Sliders Card (matching reference design)
         item {
-            ObsidianCard(
-                borderColor = if (settings.thermalAlertEnabled) HyperRed.copy(alpha = 0.4f) else ObsidianBorder,
-            ) {
+            ObsidianCard(contentPadding = 16.dp) {
                 Text(
-                    text = "HUD Controls & Alerts",
+                    text = "Sidebar Dual Display Modes",
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Gameplay lock, battery-friendly polling, live net speed & thermal guard",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 1. Lock HUD Position Switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = "Lock HUD Position",
-                            tint = if (settings.lockHudPosition) HyperCyan else TextSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column {
-                            Text(
-                                text = "Lock HUD Position",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = "Disable drag-to-move so accidental taps during gameplay pass through",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.lockHudPosition,
-                        onCheckedChange = onToggleLockHudPosition,
-                        modifier = Modifier.testTag("fps_lock_position_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF001F24),
-                            checkedTrackColor = HyperCyan,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 2. Show Live Net Speed Switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NetworkCheck,
-                            contentDescription = "Show Live Net Speed",
-                            tint = if (settings.showLiveNetSpeed) HyperEmerald else TextSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column {
-                            Text(
-                                text = "Show Live Net Speed",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = "Display compact download/upload speed (e.g. ↓ 124 KB/s) on HUD",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.showLiveNetSpeed,
-                        onCheckedChange = onToggleLiveNetSpeed,
-                        modifier = Modifier.testTag("fps_net_speed_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF002116),
-                            checkedTrackColor = HyperEmerald,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 3. Telemetry Refresh Rate Selector (0.5s, 1s, 2s)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Timer,
-                        contentDescription = "Telemetry Refresh Rate",
-                        tint = HyperCyan,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Telemetry Refresh Rate",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = when (settings.telemetryRefreshIntervalMs) {
-                            500L -> "0.5s"
-                            1_000L -> "1s"
-                            else -> "2s"
-                        },
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS.forEach { intervalMs ->
-                        val selected = settings.telemetryRefreshIntervalMs == intervalMs
-                        val label = when (intervalMs) {
-                            500L -> "0.5s"
-                            1_000L -> "1s"
-                            else -> "2s"
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectTelemetryRefreshMs(intervalMs) }
-                                .testTag("fps_refresh_rate_$intervalMs"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) HyperCyan.copy(alpha = 0.18f) else ObsidianCardElevated,
-                            border = BorderStroke(1.dp, if (selected) HyperCyan else ObsidianBorder),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = if (selected) HyperCyan else TextSecondary,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // 4. Thermal Throttling Alert Toggle + Threshold Chips (42°C, 44°C, 46°C)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Thermostat,
-                            contentDescription = "Thermal Alert",
-                            tint = if (settings.thermalAlertEnabled) HyperRed else TextSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column {
-                            Text(
-                                text = "Thermal Alert",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = "Turn HUD border & temp Coral Red with subtle vibration above ${settings.thermalAlertThresholdC}°C",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.thermalAlertEnabled,
-                        onCheckedChange = onToggleThermalAlert,
-                        modifier = Modifier.testTag("fps_thermal_alert_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF2B0707),
-                            checkedTrackColor = HyperRed,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C.forEach { thresholdC ->
-                        val selected = settings.thermalAlertThresholdC == thresholdC
-                        val activeTint = if (settings.thermalAlertEnabled) HyperRed else HyperAmber
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectThermalThresholdC(thresholdC) }
-                                .testTag("fps_thermal_threshold_$thresholdC"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) activeTint.copy(alpha = 0.18f) else ObsidianCardElevated,
-                            border = BorderStroke(1.dp, if (selected) activeTint else ObsidianBorder),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "$thresholdC°C",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = if (selected) activeTint else TextSecondary,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Floating Sidebar Dual Display Modes Card (matching FPS Dual Display Modes layout & colors)
-        item {
-            ObsidianCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Dual Display Modes",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Control Normal Use and Selected Games independently",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    StatusPill(
-                        text = "SIDEBAR",
-                        accentColor = HyperCyan,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Toggle 1 (Cyan): Always Show (Normal Use)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Always Show (Normal Use)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary,
-                        )
-                        Text(
-                            text = "Keep floating Sidebar visible everywhere during normal phone use",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.sidebarAlwaysShow,
-                        onCheckedChange = { checked ->
-                            if (checked && !permissions.hasOverlay) {
-                                localPermissionHint = "Grant 'Display over other apps' first, then return to enable Always Show."
-                                SystemSettingsNavigator.openOverlayPermissionSettings(context)
-                            } else {
-                                localPermissionHint = null
-                                if (checked) requestNotificationIfNeeded()
-                                onToggleSidebarAlwaysShow(checked)
-                            }
-                        },
-                        modifier = Modifier.testTag("sidebar_always_show_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF001F24),
-                            checkedTrackColor = HyperCyan,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Toggle 2 (Green): Only Selected Games (Auto)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Only Selected Games (Auto)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary,
-                        )
-                        Text(
-                            text = "Auto-shows ONLY when a checked game is in foreground, hides on exit",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = settings.sidebarAutoGamesOnly,
-                        onCheckedChange = { checked ->
-                            when {
-                                checked && !permissions.hasOverlay -> {
-                                    localPermissionHint = "Grant 'Display over other apps' first so the Floating Sidebar can render over games."
-                                    SystemSettingsNavigator.openOverlayPermissionSettings(context)
-                                }
-                                checked && !permissions.hasUsageAccess -> {
-                                    localPermissionHint = "Grant 'Usage Access' so HyperShield can detect when your selected games open."
-                                    SystemSettingsNavigator.openUsageAccessSettings(context)
-                                }
-                                else -> {
-                                    localPermissionHint = null
-                                    if (checked) requestNotificationIfNeeded()
-                                    onToggleSidebarAutoGamesOnly(checked)
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("sidebar_auto_games_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF002116),
-                            checkedTrackColor = HyperEmerald,
-                        ),
-                    )
-                }
-            }
-        }
-
-        // Edge Handle Appearance Card (Width, Height, Opacity + 24dp easy-touch preview)
-        item {
-            ObsidianCard {
-                Text(
-                    text = "Edge Handle Appearance",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "24dp easy-touch zone around the left-edge bar • Applied live",
+                    text = "Control Floating Sidebar for Normal Use & Selected Games independently",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Live Edge Handle Preview
+                // Toggle 1 (Cyan): Always Show (Normal Use)
+                ObsidianInnerSurface {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Always Show (Normal Use)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Keep floating Sidebar visible everywhere during normal phone use",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.sidebarAlwaysShow,
+                            onCheckedChange = { checked ->
+                                if (checked && !permissions.hasOverlay) {
+                                    localPermissionHint = "Grant 'Display over other apps' first, then return to enable Always Show."
+                                    SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                                } else {
+                                    localPermissionHint = null
+                                    if (checked) requestNotificationIfNeeded()
+                                    onToggleSidebarAlwaysShow(checked)
+                                }
+                            },
+                            modifier = Modifier.testTag("sidebar_always_show_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = HyperCyan,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianCardColor,
+                                uncheckedBorderColor = ObsidianBorder,
+                            ),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Toggle 2 (Green): Only Selected Games (Auto)
+                ObsidianInnerSurface {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Only Selected Games (Auto)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = HyperEmerald,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Auto-shows ONLY when a checked game is in foreground, hides on exit",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.sidebarAutoGamesOnly,
+                            onCheckedChange = { checked ->
+                                when {
+                                    checked && !permissions.hasOverlay -> {
+                                        localPermissionHint = "Grant 'Display over other apps' first so the Floating Sidebar can render over games."
+                                        SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                                    }
+                                    checked && !permissions.hasUsageAccess -> {
+                                        localPermissionHint = "Grant 'Usage Access' so HyperShield can detect when your selected games open."
+                                        SystemSettingsNavigator.openUsageAccessSettings(context)
+                                    }
+                                    else -> {
+                                        localPermissionHint = null
+                                        if (checked) requestNotificationIfNeeded()
+                                        onToggleSidebarAutoGamesOnly(checked)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("sidebar_auto_games_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = HyperEmerald,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianCardColor,
+                                uncheckedBorderColor = ObsidianBorder,
+                            ),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Live 24dp Easy-Touch Edge Handle Preview
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(144.dp)
+                        .height(108.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(ObsidianBg)
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    // Subtle 24dp easy-touch hitbox indicator flush on the left edge
                     Box(
                         modifier = Modifier
                             .width(24.dp)
-                            .height((edgeHandleHeightDp + 8f).coerceAtLeast(48f).dp)
+                            .height((edgeHandleHeightDp + 8f).coerceIn(48f, 92f).dp)
                             .background(HyperCyan.copy(alpha = 0.08f)),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Box(
                             modifier = Modifier
                                 .width(edgeHandleWidthDp.dp)
-                                .height(edgeHandleHeightDp.dp)
+                                .height(edgeHandleHeightDp.coerceAtMost(84f).dp)
                                 .alpha(edgeHandleOpacity)
                                 .clip(
                                     RoundedCornerShape(
@@ -1426,153 +1053,107 @@ fun FpsTurboTab(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "${edgeHandleWidthDp.roundToInt()} dp × ${edgeHandleHeightDp.roundToInt()} dp • ${(edgeHandleOpacity * 100).roundToInt()}%",
+                            text = "${edgeHandleWidthDp.roundToInt()}dp × ${edgeHandleHeightDp.roundToInt()}dp • ${(edgeHandleOpacity * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
                             color = HyperCyan,
                         )
                         Text(
-                            text = "Tap handle to open HUD • Tap outside to close",
+                            text = "24dp easy-touch zone • Tap outside HUD to close",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // 1. Handle Width Slider (4dp to 16dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Handle Width",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "${edgeHandleWidthDp.roundToInt()} dp",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Slider(
+                // Handle Width, Height, Opacity Sliders
+                LabeledCyanSlider(
+                    label = "Handle Width",
+                    valueLabel = "${edgeHandleWidthDp.roundToInt()} dp",
                     value = edgeHandleWidthDp,
                     onValueChange = { value ->
                         edgeHandleWidthDp = value
                         pushThrottledEdgeHandlePreview(widthDp = value)
                     },
-                    onValueChangeFinished = {
-                        onChangeEdgeHandleWidthDp(edgeHandleWidthDp.roundToInt())
-                    },
+                    onValueChangeFinished = { onChangeEdgeHandleWidthDp(edgeHandleWidthDp.roundToInt()) },
                     valueRange = HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP.toFloat()..
                         HyperShieldSettingsState.MAX_EDGE_HANDLE_WIDTH_DP.toFloat(),
-                    modifier = Modifier.testTag("edge_handle_width_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HyperCyan,
-                        activeTrackColor = HyperCyan,
-                        inactiveTrackColor = ObsidianBorder,
-                    ),
+                    testTag = "edge_handle_width_slider",
                 )
 
-                // 2. Handle Height Slider (44dp to 120dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Handle Height",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "${edgeHandleHeightDp.roundToInt()} dp",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Slider(
+                LabeledCyanSlider(
+                    label = "Handle Height",
+                    valueLabel = "${edgeHandleHeightDp.roundToInt()} dp",
                     value = edgeHandleHeightDp,
                     onValueChange = { value ->
                         edgeHandleHeightDp = value
                         pushThrottledEdgeHandlePreview(heightDp = value)
                     },
-                    onValueChangeFinished = {
-                        onChangeEdgeHandleHeightDp(edgeHandleHeightDp.roundToInt())
-                    },
+                    onValueChangeFinished = { onChangeEdgeHandleHeightDp(edgeHandleHeightDp.roundToInt()) },
                     valueRange = HyperShieldSettingsState.MIN_EDGE_HANDLE_HEIGHT_DP.toFloat()..
                         HyperShieldSettingsState.MAX_EDGE_HANDLE_HEIGHT_DP.toFloat(),
-                    modifier = Modifier.testTag("edge_handle_height_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HyperCyan,
-                        activeTrackColor = HyperCyan,
-                        inactiveTrackColor = ObsidianBorder,
-                    ),
+                    testTag = "edge_handle_height_slider",
                 )
 
-                // 3. Handle Opacity Slider (0.15f to 1.0f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Handle Opacity",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                    Text(
-                        text = "${(edgeHandleOpacity * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = HyperCyan,
-                    )
-                }
-                Slider(
+                LabeledCyanSlider(
+                    label = "Handle Opacity",
+                    valueLabel = "${(edgeHandleOpacity * 100).roundToInt()}%",
                     value = edgeHandleOpacity,
                     onValueChange = { value ->
                         edgeHandleOpacity = value
                         pushThrottledEdgeHandlePreview(opacity = value)
                     },
-                    onValueChangeFinished = {
-                        onChangeEdgeHandleOpacity(edgeHandleOpacity)
-                    },
+                    onValueChangeFinished = { onChangeEdgeHandleOpacity(edgeHandleOpacity) },
                     valueRange = HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY..
                         HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
-                    modifier = Modifier.testTag("edge_handle_opacity_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HyperCyan,
-                        activeTrackColor = HyperCyan,
-                        inactiveTrackColor = ObsidianBorder,
-                    ),
+                    testTag = "edge_handle_opacity_slider",
                 )
             }
         }
 
-        // Selected Games List + "+ Add Game" Picker
+        // 3. Selected Games Header + "+ Add Game" Outline Pill matching reference design
         item {
-            SectionHeader(
-                title = "Selected Games (${selectedGames.size})",
-                subtitle = "Check Auto-FPS per game to trigger automatic HUD display",
-                trailing = {
-                    Button(
-                        onClick = { showAddGamePicker = true },
-                        modifier = Modifier.testTag("add_game_button"),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HyperCyan,
-                            contentColor = Color(0xFF001F24),
-                        ),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Selected Games ($armedGamesCount/${selectedGames.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showAddGamePicker = true }
+                        .testTag("add_game_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = HyperCyan.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "Add Game",
+                            tint = HyperCyan,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Add Game", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Add Game",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = HyperCyan,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
-                },
-            )
+                }
+            }
         }
 
         if (selectedGames.isEmpty()) {
@@ -1595,9 +1176,10 @@ fun FpsTurboTab(
                             text = "No Games Added Yet",
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Tap '+ Add Game' to pick installed games for automatic FPS HUD launch.",
+                            text = "Tap '+ Add Game' to pick installed games for automatic FPS HUD & Sidebar launch.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
@@ -1608,9 +1190,9 @@ fun FpsTurboTab(
             items(selectedGames, key = { it.packageName }) { game ->
                 val autoEnabled = settings.autoFpsGamePackages.contains(game.packageName)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ObsidianCardElevated,
-                    border = BorderStroke(1.dp, if (autoEnabled) HyperEmerald.copy(alpha = 0.4f) else ObsidianBorder),
+                    shape = RoundedCornerShape(16.dp),
+                    color = ObsidianCardColor,
+                    border = BorderStroke(1.dp, if (autoEnabled) HyperEmerald.copy(alpha = 0.35f) else ObsidianBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -1632,47 +1214,283 @@ fun FpsTurboTab(
                         AppIconThumbnail(
                             drawable = game.icon,
                             contentDescription = game.appName,
-                            size = 40.dp,
+                            size = 38.dp,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = game.appName,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = if (autoEnabled) "Auto-FPS enabled" else "Auto-FPS paused",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = if (autoEnabled) {
+                                    "Auto-FPS Armed • ${deviceInfo.refreshRateHz}Hz"
+                                } else {
+                                    "FPS Off for this game"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
                                 color = if (autoEnabled) HyperEmerald else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        OutlinedButton(
+                        HyperGradientButton(
                             onClick = { SystemSettingsNavigator.launchApp(context, game.packageName) },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.5f)),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            height = 36.dp,
+                            cornerRadius = 10.dp,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Open ${game.appName}",
-                                tint = HyperCyan,
-                                modifier = Modifier.size(16.dp),
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF001B20),
+                                fontWeight = FontWeight.Bold,
                             )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("Open", color = HyperCyan, style = MaterialTheme.typography.labelMedium)
                         }
-                        IconButton(onClick = { onRemoveGame(game.packageName) }) {
+                        IconButton(
+                            onClick = { onRemoveGame(game.packageName) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Remove ${game.appName}",
                                 tint = TextSecondary,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
                 }
+            }
+        }
+
+        // 4. Required Permissions & Play-Protect-Safe Background Survival Card
+        item {
+            val isXiaomiOem = remember { HardwareTelemetry.isXiaomiOemDevice() }
+            ObsidianCard(contentPadding = 16.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Permissions & Background Survival",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Zero-root standard Android permissions & Play-Protect-safe battery persistence",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PermissionHelperRow(
+                        icon = Icons.Rounded.Layers,
+                        title = "Display over other apps",
+                        subtitle = "Renders the floating FPS HUD & Edge Sidebar",
+                        isGranted = permissions.hasOverlay,
+                        buttonTestTag = "fps_grant_overlay_button",
+                        onGrantClick = { SystemSettingsNavigator.openOverlayPermissionSettings(context) },
+                    )
+                    PermissionHelperRow(
+                        icon = Icons.Rounded.QueryStats,
+                        title = "Usage Access",
+                        subtitle = "Detects selected games in foreground",
+                        isGranted = permissions.hasUsageAccess,
+                        buttonTestTag = "fps_grant_usage_button",
+                        onGrantClick = { SystemSettingsNavigator.openUsageAccessSettings(context) },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { SystemSettingsNavigator.openBatteryOptimizationSettings(context) }
+                            .testTag("fps_battery_unrestricted_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (permissions.isBatteryUnrestricted) {
+                            HyperEmerald.copy(alpha = 0.14f)
+                        } else {
+                            HyperCyan.copy(alpha = 0.14f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (permissions.isBatteryUnrestricted) {
+                                HyperEmerald.copy(alpha = 0.4f)
+                            } else {
+                                HyperCyan.copy(alpha = 0.4f)
+                            },
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryChargingFull,
+                                contentDescription = "Battery Unrestricted",
+                                tint = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (permissions.isBatteryUnrestricted) "Battery Unrestricted" else "Set Unrestricted",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (isXiaomiOem) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { SystemSettingsNavigator.openXiaomiAutostartSettings(context) }
+                                .testTag("fps_oem_autostart_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = ObsidianInnerRow,
+                            border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.45f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = "OEM Autostart",
+                                    tint = HyperCyan,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "OEM Autostart",
+                                    color = HyperCyan,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LabeledCyanSlider(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    testTag: String,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = HyperCyan,
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            modifier = Modifier.testTag(testTag),
+            colors = SliderDefaults.colors(
+                thumbColor = HyperCyan,
+                activeTrackColor = HyperCyan,
+                inactiveTrackColor = ObsidianBorder,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun CompactPillToggleTile(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .height(46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = ObsidianInnerRow,
+        border = BorderStroke(1.dp, if (enabled) HyperCyan.copy(alpha = 0.45f) else ObsidianBorder),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (enabled) HyperCyan else ObsidianCardColor,
+                border = BorderStroke(1.dp, if (enabled) HyperCyan else ObsidianBorder),
+            ) {
+                Text(
+                    text = if (enabled) "ON" else "OFF",
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (enabled) Color(0xFF001B20) else TextSecondary,
+                )
             }
         }
     }
@@ -1687,19 +1505,13 @@ private fun PermissionHelperRow(
     buttonTestTag: String,
     onGrantClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ObsidianCardElevated,
-        border = BorderStroke(
-            1.dp,
-            if (isGranted) HyperEmerald.copy(alpha = 0.4f) else HyperAmber.copy(alpha = 0.45f),
-        ),
-        modifier = Modifier.fillMaxWidth(),
+    ObsidianInnerSurface(
+        borderColor = if (isGranted) HyperEmerald.copy(alpha = 0.35f) else HyperAmber.copy(alpha = 0.4f),
+        contentPaddingHorizontal = 12.dp,
+        contentPaddingVertical = 10.dp,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1707,13 +1519,14 @@ private fun PermissionHelperRow(
                 imageVector = icon,
                 contentDescription = title,
                 tint = if (isGranted) HyperEmerald else HyperAmber,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = subtitle,
@@ -1731,7 +1544,7 @@ private fun PermissionHelperRow(
                     border = BorderStroke(1.dp, HyperAmber),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Text("Grant", color = HyperAmber, style = MaterialTheme.typography.labelLarge)
+                    Text("Grant", color = HyperAmber, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -1763,6 +1576,7 @@ private fun AddGamePickerDialog(
                 text = "Add Game or App",
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary,
+                fontWeight = FontWeight.Bold,
             )
         },
         text = {
@@ -1780,6 +1594,7 @@ private fun AddGamePickerDialog(
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = HyperCyan,
                         unfocusedBorderColor = ObsidianBorder,
@@ -1805,12 +1620,12 @@ private fun AddGamePickerDialog(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         onAddGame(app.packageName)
                                         onDismiss()
                                     },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = ObsidianBg,
                                 border = BorderStroke(1.dp, ObsidianBorder),
                             ) {
@@ -1856,7 +1671,7 @@ private fun AddGamePickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = HyperCyan)
+                Text("Close", color = HyperCyan, fontWeight = FontWeight.SemiBold)
             }
         },
     )
