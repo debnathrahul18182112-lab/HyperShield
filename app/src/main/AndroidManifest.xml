@@ -59,6 +59,25 @@
                 android:value="Real-time floating FPS overlay" />
         </service>
 
+        <service
+            android:name="com.rahuldebnath.hypershield.gameturbo.GameAutoWakeService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/accessibility_autowake_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/game_autowake_config" />
+        </service>
+
+        <receiver
+            android:name="com.rahuldebnath.hypershield.gameturbo.FpsServiceRestartReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

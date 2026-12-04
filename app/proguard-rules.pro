@@ -14,6 +14,8 @@
 # Keep MainActivity and Android components
 -keep public class com.example.MainActivity { *; }
 -keep class * extends android.app.Service { *; }
+-keep class * extends android.accessibilityservice.AccessibilityService { *; }
+-keep class * extends android.content.BroadcastReceiver { *; }
 -keep class * extends androidx.lifecycle.ViewModel {
     <init>(...);
 }

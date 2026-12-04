@@ -1,5 +1,6 @@
 package com.rahuldebnath.hypershield.hardware
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.NotificationManager
@@ -15,6 +16,8 @@ import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
 import android.view.Display
+import android.view.accessibility.AccessibilityManager
+import com.rahuldebnath.hypershield.gameturbo.GameAutoWakeService
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -353,6 +356,41 @@ object HardwareTelemetry {
     fun isDndEnabled(context: Context): Boolean {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         return nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+    }
+
+    fun isAutoWakeAccessibilityEnabled(context: Context): Boolean {
+        if (GameAutoWakeService.isServiceConnected.value) return true
+        val expectedClass = GameAutoWakeService::class.java.name
+        try {
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            val enabledList = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
+            val matched = enabledList.any { info ->
+                val svc = info.resolveInfo?.serviceInfo
+                svc != null && svc.packageName == context.packageName && svc.name == expectedClass
+            }
+            if (matched) return true
+        } catch (_: Exception) {
+            // Fall through to Settings.Secure check
+        }
+        return try {
+            val enabledSetting = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            ).orEmpty()
+            enabledSetting.contains(expectedClass) ||
+                enabledSetting.contains("${context.packageName}/.gameturbo.GameAutoWakeService")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun formatBytes(bytes: Long): String {

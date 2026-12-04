@@ -52,6 +52,8 @@ data class PermissionSnapshot(
     val hasUsageAccess: Boolean = false,
     val hasDndAccess: Boolean = false,
     val isDndActive: Boolean = false,
+    val hasAutoWakeAccessibility: Boolean = false,
+    val isBatteryUnrestricted: Boolean = false,
 )
 
 class HyperShieldViewModel(application: Application) : AndroidViewModel(application) {
@@ -481,5 +483,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         hasUsageAccess = HardwareTelemetry.hasUsageStatsPermission(appContext),
         hasDndAccess = HardwareTelemetry.isDndAccessGranted(appContext),
         isDndActive = HardwareTelemetry.isDndEnabled(appContext),
+        hasAutoWakeAccessibility = HardwareTelemetry.isAutoWakeAccessibilityEnabled(appContext),
+        isBatteryUnrestricted = HardwareTelemetry.isIgnoringBatteryOptimizations(appContext),
     )
 }

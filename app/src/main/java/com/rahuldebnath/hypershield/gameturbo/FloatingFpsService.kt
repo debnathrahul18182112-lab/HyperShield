@@ -1,6 +1,7 @@
 package com.rahuldebnath.hypershield.gameturbo
 
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -22,6 +23,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Choreographer
@@ -38,16 +40,28 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
+import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 class FloatingFpsService : Service() {
 
     private lateinit var windowManager: WindowManager
+    private lateinit var preferences: HyperShieldPreferences
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var reloadJob: Job? = null
+
     private var overlayRoot: LinearLayout? = null
     private var primaryTextView: TextView? = null
     private var secondaryTextView: TextView? = null
@@ -117,10 +131,17 @@ class FloatingFpsService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        preferences = HyperShieldPreferences(applicationContext)
         hudSidebarController = HudSidebarController(this, windowManager)
         ensureNotificationChannel()
         startForegroundNotif()
         _isServiceRunning.value = true
+
+        // Preload persisted settings immediately from DataStore so OS restarts never lose state
+        reloadJob = serviceScope.launch {
+            val stored = readPersistedSettings() ?: return@launch
+            applySettingsState(stored)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -129,62 +150,62 @@ class FloatingFpsService : Service() {
             return START_NOT_STICKY
         }
 
-        if (intent != null) {
-            if (intent.hasExtra(EXTRA_ALWAYS_SHOW)) {
-                alwaysShowNormalUse = intent.getBooleanExtra(EXTRA_ALWAYS_SHOW, false)
+        reloadJob?.cancel()
+        reloadJob = serviceScope.launch {
+            // Always load persisted DataStore state first (handles intent == null START_STICKY restarts & Auto-Wake)
+            readPersistedSettings()?.let { stored ->
+                applySettingsState(stored)
             }
-            if (intent.hasExtra(EXTRA_AUTO_GAMES_ONLY)) {
-                autoSelectedGamesOnly = intent.getBooleanExtra(EXTRA_AUTO_GAMES_ONLY, false)
-            }
-            if (intent.hasExtra(EXTRA_SHOW_EDGE_SIDEBAR)) {
-                showEdgeSidebarHandle = intent.getBooleanExtra(EXTRA_SHOW_EDGE_SIDEBAR, true)
-            }
-            intent.getStringExtra(EXTRA_PRESET)?.let {
-                activePreset = FpsOverlayPreset.fromId(it)
-            }
-            if (intent.hasExtra(EXTRA_SCALE)) {
-                activeScale = intent.getFloatExtra(EXTRA_SCALE, 1.0f).coerceIn(0.65f, 1.35f)
-            }
-            if (intent.hasExtra(EXTRA_OPACITY)) {
-                activeOpacity = intent.getFloatExtra(EXTRA_OPACITY, 0.88f).coerceIn(0.50f, 1.0f)
-            }
-            intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
-                autoGamePackages = list.toSet()
-                if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
-                    activeSelectedGamePkg = null
+
+            // Overlay any explicit extras provided by live UI updates or Auto-Wake trigger
+            if (intent != null) {
+                if (intent.hasExtra(EXTRA_ALWAYS_SHOW)) {
+                    alwaysShowNormalUse = intent.getBooleanExtra(EXTRA_ALWAYS_SHOW, alwaysShowNormalUse)
+                }
+                if (intent.hasExtra(EXTRA_AUTO_GAMES_ONLY)) {
+                    autoSelectedGamesOnly = intent.getBooleanExtra(EXTRA_AUTO_GAMES_ONLY, autoSelectedGamesOnly)
+                }
+                if (intent.hasExtra(EXTRA_SHOW_EDGE_SIDEBAR)) {
+                    showEdgeSidebarHandle = intent.getBooleanExtra(EXTRA_SHOW_EDGE_SIDEBAR, showEdgeSidebarHandle)
+                }
+                intent.getStringExtra(EXTRA_PRESET)?.let {
+                    activePreset = FpsOverlayPreset.fromId(it)
+                }
+                if (intent.hasExtra(EXTRA_SCALE)) {
+                    activeScale = intent.getFloatExtra(EXTRA_SCALE, activeScale).coerceIn(0.65f, 1.35f)
+                }
+                if (intent.hasExtra(EXTRA_OPACITY)) {
+                    activeOpacity = intent.getFloatExtra(EXTRA_OPACITY, activeOpacity).coerceIn(0.50f, 1.0f)
+                }
+                intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
+                    autoGamePackages = list.toSet()
+                    if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
+                        activeSelectedGamePkg = null
+                    }
+                }
+                intent.getStringExtra(EXTRA_WAKE_GAME_PACKAGE)?.let { wokenPkg ->
+                    if (wokenPkg.isNotBlank() && wokenPkg in autoGamePackages) {
+                        activeSelectedGamePkg = wokenPkg
+                    }
                 }
             }
-        }
 
-        if (!alwaysShowNormalUse && !autoSelectedGamesOnly) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        if (!Settings.canDrawOverlays(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        if (!isOverlayAdded || overlayRoot == null) {
-            createOverlayView()
-        }
-
-        if (isOverlayAdded) {
-            applyOverlayStyling()
-            updateOverlayMetrics()
-            evaluateOverlayVisibility()
-        }
-
-        mainHandler.removeCallbacks(usagePollRunnable)
-        if (autoSelectedGamesOnly) {
-            mainHandler.post(usagePollRunnable)
+            activateOrStopOverlay()
         }
 
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (alwaysShowNormalUse || autoSelectedGamesOnly) {
+            scheduleRestartBroadcast()
+        }
+    }
+
     override fun onDestroy() {
+        reloadJob?.cancel()
+        serviceScope.cancel()
         stopFrameTracking()
         mainHandler.removeCallbacks(usagePollRunnable)
         hudSidebarController?.destroy()
@@ -203,6 +224,84 @@ class FloatingFpsService : Service() {
         sparklineView = null
         _isServiceRunning.value = false
         super.onDestroy()
+    }
+
+    private suspend fun readPersistedSettings(): HyperShieldSettingsState? {
+        return try {
+            withContext(Dispatchers.IO) {
+                preferences.readSnapshot()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun applySettingsState(state: HyperShieldSettingsState) {
+        alwaysShowNormalUse = state.fpsAlwaysShow
+        autoSelectedGamesOnly = state.fpsAutoGamesOnly
+        showEdgeSidebarHandle = state.fpsEdgeSidebarEnabled
+        activePreset = state.fpsOverlayPreset
+        activeScale = state.fpsOverlayScale.coerceIn(0.65f, 1.35f)
+        activeOpacity = state.fpsOverlayOpacity.coerceIn(0.50f, 1.0f)
+        autoGamePackages = state.autoFpsGamePackages
+        if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
+            activeSelectedGamePkg = null
+        }
+    }
+
+    private fun activateOrStopOverlay() {
+        if (!alwaysShowNormalUse && !autoSelectedGamesOnly) {
+            stopSelf()
+            return
+        }
+
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+
+        if (!isOverlayAdded || overlayRoot == null) {
+            createOverlayView()
+        }
+
+        if (isOverlayAdded) {
+            applyOverlayStyling()
+            updateOverlayMetrics()
+            evaluateOverlayVisibility()
+        }
+
+        mainHandler.removeCallbacks(usagePollRunnable)
+        if (autoSelectedGamesOnly) {
+            mainHandler.post(usagePollRunnable)
+        }
+    }
+
+    private fun scheduleRestartBroadcast() {
+        val restartIntent = Intent(applicationContext, FpsServiceRestartReceiver::class.java)
+        try {
+            val pendingIntent = PendingIntent.getBroadcast(
+                applicationContext,
+                105,
+                restartIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (alarmManager != null) {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 1_200L,
+                    pendingIntent,
+                )
+                return
+            }
+        } catch (_: Exception) {
+            // Fall back to direct broadcast below
+        }
+        try {
+            sendBroadcast(restartIntent)
+        } catch (_: Exception) {
+            // Ignore if broadcast cannot be sent
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -635,6 +734,7 @@ class FloatingFpsService : Service() {
         const val EXTRA_SCALE = "extra_scale"
         const val EXTRA_OPACITY = "extra_opacity"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
+        const val EXTRA_WAKE_GAME_PACKAGE = "extra_wake_game_package"
 
         private val COLOR_EMERALD = Color.parseColor("#10B981")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")

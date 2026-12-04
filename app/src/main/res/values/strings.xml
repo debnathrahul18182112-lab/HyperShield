@@ -15,4 +15,6 @@
     <string name="fps_service_channel_desc">Displays real-time frame rate, frame time, temperature, and free RAM overlay</string>
     <string name="fps_notification_title">HyperShield FPS HUD Active</string>
     <string name="fps_notification_text">Monitoring real-time frame rate and device telemetry</string>
+    <string name="accessibility_autowake_label">HyperShield Game Auto-Wake</string>
+    <string name="accessibility_autowake_description">Detects when your selected games open to automatically wake the HyperShield Floating FPS HUD and Edge Sidebar after RAM clean or Game Turbo boost. Reads zero screen content.</string>
 </resources>

@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Layers
@@ -232,6 +234,144 @@ fun FpsTurboTab(
                     buttonTestTag = "fps_grant_usage_button",
                     onGrantClick = { SystemSettingsNavigator.openUsageAccessSettings(context) },
                 )
+            }
+        }
+
+        // 1-Tap Auto-Wake Protection Card (Survives RAM Clean & Clear Recents)
+        item {
+            ObsidianCard(
+                borderColor = if (permissions.hasAutoWakeAccessibility) {
+                    HyperEmerald.copy(alpha = 0.5f)
+                } else {
+                    HyperCyan.copy(alpha = 0.45f)
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "Auto-Wake Protection",
+                            tint = if (permissions.hasAutoWakeAccessibility) HyperEmerald else HyperCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Auto-Wake After RAM Clean (Accessibility)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Automatically wakes Floating FPS & Edge Sidebar when a selected game launches — even after RAM Cleaner or Game Turbo clears background apps.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = if (permissions.hasAutoWakeAccessibility) "ON" else "OFF",
+                        accentColor = if (permissions.hasAutoWakeAccessibility) HyperEmerald else HyperAmber,
+                    )
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.hasAutoWakeAccessibility) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ObsidianBg,
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Android 13–16 sideloaded APK: If Accessibility is restricted, tap App Info → ⋮ → Allow restricted settings first.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TextButton(
+                                onClick = { SystemSettingsNavigator.openAppInfo(context, context.packageName) },
+                                modifier = Modifier.testTag("fps_auto_wake_app_info_button"),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text("App Info", color = HyperCyan, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { SystemSettingsNavigator.openAccessibilitySettings(context) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fps_auto_wake_accessibility_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (permissions.hasAutoWakeAccessibility) HyperEmerald else HyperCyan,
+                            contentColor = Color(0xFF001F24),
+                        ),
+                    ) {
+                        Text(
+                            text = if (permissions.hasAutoWakeAccessibility) "Accessibility ON" else "Enable Auto-Wake",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { SystemSettingsNavigator.openBatteryOptimizationSettings(context) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fps_battery_unrestricted_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan.copy(alpha = 0.65f),
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryChargingFull,
+                            contentDescription = "Battery Unrestricted",
+                            tint = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (permissions.isBatteryUnrestricted) "Unrestricted" else "Battery Unrestricted",
+                            color = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
 

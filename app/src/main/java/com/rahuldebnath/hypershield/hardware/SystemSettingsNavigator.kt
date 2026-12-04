@@ -67,6 +67,24 @@ object SystemSettingsNavigator {
         )
     }
 
+    fun openAccessibilitySettings(context: Context) {
+        launchFirstAvailable(
+            context,
+            listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS)),
+        )
+    }
+
+    fun openBatteryOptimizationSettings(context: Context) {
+        launchFirstAvailable(
+            context,
+            listOf(
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                appDetailsIntent(context.packageName),
+                Intent(Settings.ACTION_SETTINGS),
+            ),
+        )
+    }
+
     fun toggleDndMode(context: Context, enable: Boolean): Boolean {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         if (!nm.isNotificationPolicyAccessGranted) {
