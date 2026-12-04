@@ -15,4 +15,7 @@
     <string name="fps_service_channel_desc">Displays real-time frame rate, frame time, temperature, and free RAM overlay</string>
     <string name="fps_notification_title">HyperShield FPS HUD Active</string>
     <string name="fps_notification_text">Monitoring real-time frame rate and device telemetry</string>
+    <string name="smart_charge_channel_name">Smart Charging Alarm</string>
+    <string name="smart_charge_channel_desc">Alerts when your battery reaches your target charge level</string>
+    <string name="smart_charge_notification_text">Target charge reached — unplug to protect battery health</string>
 </resources>

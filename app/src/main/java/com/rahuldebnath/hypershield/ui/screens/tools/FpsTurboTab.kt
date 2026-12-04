@@ -34,11 +34,15 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -128,6 +132,11 @@ fun FpsTurboTab(
     onChangeEdgeHandleWidthDp: (Int) -> Unit,
     onChangeEdgeHandleHeightDp: (Int) -> Unit,
     onChangeEdgeHandleOpacity: (Float) -> Unit,
+    onToggleLockHudPosition: (Boolean) -> Unit,
+    onSelectTelemetryRefreshMs: (Long) -> Unit,
+    onToggleThermalAlert: (Boolean) -> Unit,
+    onSelectThermalThresholdC: (Int) -> Unit,
+    onToggleLiveNetSpeed: (Boolean) -> Unit,
     onAddGame: (String) -> Unit,
     onRemoveGame: (String) -> Unit,
     onToggleAutoFpsGame: (String, Boolean) -> Unit,
@@ -681,10 +690,11 @@ fun FpsTurboTab(
                                 Arrangement.Center
                             },
                         ) {
+                            val previewNetSuffix = if (settings.showLiveNetSpeed) " • ↓ 124 KB/s" else ""
                             when (settings.fpsOverlayPreset) {
                                 FpsOverlayPreset.MINI -> {
                                     Text(
-                                        text = "${deviceInfo.refreshRateHz} FPS/Hz • 34.2°C",
+                                        text = "${deviceInfo.refreshRateHz} FPS/Hz • 34.2°C$previewNetSuffix",
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = (13f * sliderScale).sp,
@@ -706,7 +716,7 @@ fun FpsTurboTab(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "8.3 ms • 34.2°C",
+                                        text = "8.3 ms • 34.2°C$previewNetSuffix",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = (11f * sliderScale).sp,
@@ -738,7 +748,11 @@ fun FpsTurboTab(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "Free RAM: 4.12 GB",
+                                        text = if (settings.showLiveNetSpeed) {
+                                            "RAM: 4.12 GB • ↓ 124 KB/s"
+                                        } else {
+                                            "Free RAM: 4.12 GB"
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = (10.5f * sliderScale).sp,
@@ -1024,6 +1038,254 @@ fun FpsTurboTab(
                                 checkedTrackColor = HyperAmber,
                             ),
                         )
+                    }
+                }
+            }
+        }
+
+        // HUD Position Lock, Telemetry Refresh Rate, Thermal Alert & Live Net Speed Card
+        item {
+            ObsidianCard(
+                borderColor = if (settings.thermalAlertEnabled) HyperRed.copy(alpha = 0.4f) else ObsidianBorder,
+            ) {
+                Text(
+                    text = "HUD Controls & Alerts",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Gameplay lock, battery-friendly polling, live net speed & thermal guard",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 1. Lock HUD Position Switch
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Lock HUD Position",
+                            tint = if (settings.lockHudPosition) HyperCyan else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Lock HUD Position",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = "Disable drag-to-move so accidental taps during gameplay pass through",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.lockHudPosition,
+                        onCheckedChange = onToggleLockHudPosition,
+                        modifier = Modifier.testTag("fps_lock_position_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF001F24),
+                            checkedTrackColor = HyperCyan,
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 2. Show Live Net Speed Switch
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NetworkCheck,
+                            contentDescription = "Show Live Net Speed",
+                            tint = if (settings.showLiveNetSpeed) HyperEmerald else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Show Live Net Speed",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = "Display compact download/upload speed (e.g. ↓ 124 KB/s) on HUD",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.showLiveNetSpeed,
+                        onCheckedChange = onToggleLiveNetSpeed,
+                        modifier = Modifier.testTag("fps_net_speed_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF002116),
+                            checkedTrackColor = HyperEmerald,
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 3. Telemetry Refresh Rate Selector (0.5s, 1s, 2s)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = "Telemetry Refresh Rate",
+                        tint = HyperCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Telemetry Refresh Rate",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = when (settings.telemetryRefreshIntervalMs) {
+                            500L -> "0.5s"
+                            1_000L -> "1s"
+                            else -> "2s"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS.forEach { intervalMs ->
+                        val selected = settings.telemetryRefreshIntervalMs == intervalMs
+                        val label = when (intervalMs) {
+                            500L -> "0.5s"
+                            1_000L -> "1s"
+                            else -> "2s"
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectTelemetryRefreshMs(intervalMs) }
+                                .testTag("fps_refresh_rate_$intervalMs"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) HyperCyan.copy(alpha = 0.18f) else ObsidianCardElevated,
+                            border = BorderStroke(1.dp, if (selected) HyperCyan else ObsidianBorder),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = if (selected) HyperCyan else TextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 4. Thermal Throttling Alert Toggle + Threshold Chips (42°C, 44°C, 46°C)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Thermostat,
+                            contentDescription = "Thermal Alert",
+                            tint = if (settings.thermalAlertEnabled) HyperRed else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Thermal Alert",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = "Turn HUD border & temp Coral Red with subtle vibration above ${settings.thermalAlertThresholdC}°C",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.thermalAlertEnabled,
+                        onCheckedChange = onToggleThermalAlert,
+                        modifier = Modifier.testTag("fps_thermal_alert_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF2B0707),
+                            checkedTrackColor = HyperRed,
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C.forEach { thresholdC ->
+                        val selected = settings.thermalAlertThresholdC == thresholdC
+                        val activeTint = if (settings.thermalAlertEnabled) HyperRed else HyperAmber
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectThermalThresholdC(thresholdC) }
+                                .testTag("fps_thermal_threshold_$thresholdC"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) activeTint.copy(alpha = 0.18f) else ObsidianCardElevated,
+                            border = BorderStroke(1.dp, if (selected) activeTint else ObsidianBorder),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "$thresholdC°C",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = if (selected) activeTint else TextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
                     }
                 }
             }

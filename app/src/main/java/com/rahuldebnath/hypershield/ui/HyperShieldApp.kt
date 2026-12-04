@@ -357,6 +357,9 @@ fun HyperShieldApp(
                     deviceInfo = deviceInfo,
                     ram = ram,
                     isPowerSaveMode = isPowerSaveMode,
+                    settings = settings,
+                    onToggleSmartChargeAlarm = { viewModel.setSmartChargeAlarmEnabled(it) },
+                    onSelectSmartChargeTarget = { viewModel.setSmartChargeTargetPercent(it) },
                 )
             }
 
@@ -393,6 +396,11 @@ fun HyperShieldApp(
                     onChangeEdgeHandleWidthDp = { viewModel.setEdgeHandleWidthDp(it) },
                     onChangeEdgeHandleHeightDp = { viewModel.setEdgeHandleHeightDp(it) },
                     onChangeEdgeHandleOpacity = { viewModel.setEdgeHandleOpacity(it) },
+                    onToggleLockHudPosition = { viewModel.setLockHudPosition(it) },
+                    onSelectTelemetryRefreshMs = { viewModel.setTelemetryRefreshIntervalMs(it) },
+                    onToggleThermalAlert = { viewModel.setThermalAlertEnabled(it) },
+                    onSelectThermalThresholdC = { viewModel.setThermalAlertThresholdC(it) },
+                    onToggleLiveNetSpeed = { viewModel.setShowLiveNetSpeed(it) },
                     onAddGame = { viewModel.addSelectedGame(it) },
                     onRemoveGame = { viewModel.removeSelectedGame(it) },
                     onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },

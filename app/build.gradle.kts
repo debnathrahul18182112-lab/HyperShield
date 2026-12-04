@@ -16,8 +16,8 @@ android {
     applicationId = "com.rahuldebnath.hypershield"
     minSdk = 26
     targetSdk = 36
-    versionCode = 12
-    versionName = "1.0.10"
+    versionCode = 13
+    versionName = "1.1.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "armeabi-v7a")

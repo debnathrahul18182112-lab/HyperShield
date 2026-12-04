@@ -1,7 +1,13 @@
 package com.rahuldebnath.hypershield.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +34,7 @@ import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Science
@@ -40,6 +47,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -53,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.BatteryTelemetry
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
@@ -68,6 +79,7 @@ import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
+import com.rahuldebnath.hypershield.ui.theme.ObsidianCardElevated
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
@@ -77,9 +89,38 @@ fun BatteryScreen(
     deviceInfo: DeviceHardwareInfo,
     ram: RamTelemetry,
     isPowerSaveMode: Boolean,
+    settings: HyperShieldSettingsState,
+    onToggleSmartChargeAlarm: (Boolean) -> Unit,
+    onSelectSmartChargeTarget: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        // Even if denied, SmartChargingMonitor falls back safely to vibration
+    }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = try {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            } catch (_: Exception) {
+                true
+            }
+            if (!granted) {
+                try {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } catch (_: Exception) {
+                    // Safely ignore if runtime prompt unavailable
+                }
+            }
+        }
+    }
 
     val levelAccent = when {
         battery.isCharging -> HyperCyan
@@ -250,6 +291,136 @@ fun BatteryScreen(
                         accentColor = HyperAmber,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+        }
+
+        // Smart Charging Alarm Card
+        item {
+            val alarmEnabled = settings.smartChargeAlarmEnabled
+            val targetPct = settings.smartChargeTargetPercent
+            val targetReached = alarmEnabled && battery.isCharging && battery.levelPercent >= targetPct
+            val alarmAccent = when {
+                targetReached -> HyperEmerald
+                alarmEnabled -> HyperCyan
+                else -> TextSecondary
+            }
+
+            ObsidianCard(
+                borderColor = when {
+                    targetReached -> HyperEmerald.copy(alpha = 0.55f)
+                    alarmEnabled -> HyperCyan.copy(alpha = 0.45f)
+                    else -> ObsidianBorder
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(alarmAccent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = "Smart Charging Alarm",
+                                tint = alarmAccent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Smart Charging Alarm",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                StatusPill(
+                                    text = when {
+                                        targetReached -> "REACHED"
+                                        alarmEnabled -> "ARMED • $targetPct%"
+                                        else -> "OFF"
+                                    },
+                                    accentColor = alarmAccent,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (targetReached) {
+                                    "Target charge reached — unplug to protect battery health"
+                                } else {
+                                    "Alerts once per charge cycle with sound & vibration at $targetPct%"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (targetReached) HyperEmerald else TextSecondary,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = alarmEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) requestNotificationPermissionIfNeeded()
+                            onToggleSmartChargeAlarm(enabled)
+                        },
+                        modifier = Modifier.testTag("smart_charge_alarm_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF001F24),
+                            checkedTrackColor = HyperCyan,
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Target Charge Level",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HyperShieldSettingsState.SMART_CHARGE_TARGET_OPTIONS.forEach { pct ->
+                        val selected = targetPct == pct
+                        val chipAccent = if (alarmEnabled) HyperCyan else HyperEmerald
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectSmartChargeTarget(pct) }
+                                .testTag("smart_charge_target_$pct"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) chipAccent.copy(alpha = 0.18f) else ObsidianCardElevated,
+                            border = BorderStroke(1.dp, if (selected) chipAccent else ObsidianBorder),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = if (selected) chipAccent else TextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

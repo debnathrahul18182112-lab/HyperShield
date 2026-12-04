@@ -19,14 +19,21 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.Display
@@ -45,6 +52,7 @@ import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
+import com.rahuldebnath.hypershield.hardware.SmartChargingMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,6 +95,13 @@ class FloatingFpsService : Service() {
     private var edgeHandleWidthDp: Int = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_WIDTH_DP
     private var edgeHandleHeightDp: Int = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_HEIGHT_DP
     private var edgeHandleOpacity: Float = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_OPACITY
+    private var lockHudPosition: Boolean = false
+    private var telemetryRefreshIntervalMs: Long = HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS
+    private var thermalAlertEnabled: Boolean = false
+    private var thermalAlertThresholdC: Int = HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
+    private var showLiveNetSpeed: Boolean = false
+    private var smartChargeAlarmEnabled: Boolean = false
+    private var smartChargeTargetPercent: Int = HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
     private var autoGamePackages: Set<String> = emptySet()
 
     private var hasLoadedInitialState: Boolean = false
@@ -94,6 +109,12 @@ class FloatingFpsService : Service() {
     private var lastProcessedUsageEventTs: Long = 0L
     private var isChoreographerActive = false
     private var isOverlayAdded = false
+    private var isThermalAlertActive = false
+    private var lastThermalVibrationElapsedMs: Long = 0L
+    private var lastTrafficRxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
+    private var lastTrafficTxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
+    private var lastTrafficSampleElapsedMs: Long = 0L
+    private var latestNetSpeedText: String = "↓ 0 B/s"
 
     private val applyStylingRunnable = Runnable {
         hudSidebarController?.updateHandleAppearance(
@@ -124,7 +145,8 @@ class FloatingFpsService : Service() {
                 frameTimestamps.removeFirst()
             }
 
-            if (lastUiUpdateNs == 0L || (frameTimeNanos - lastUiUpdateNs) >= UI_UPDATE_INTERVAL_NS) {
+            val uiUpdateIntervalNs = telemetryRefreshIntervalMs.coerceIn(500L, 2_000L) * 1_000_000L
+            if (lastUiUpdateNs == 0L || (frameTimeNanos - lastUiUpdateNs) >= uiUpdateIntervalNs) {
                 val refreshHz = getRealRefreshRateHz()
                 latestFps = frameTimestamps.size.coerceIn(0, refreshHz)
                 latestFrameMs = if (frameTimestamps.size >= 2) {
@@ -276,6 +298,49 @@ class FloatingFpsService : Service() {
                 HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
             )
         }
+        if (intent.hasExtra(EXTRA_LOCK_HUD_POSITION)) {
+            lockHudPosition = intent.getBooleanExtra(EXTRA_LOCK_HUD_POSITION, lockHudPosition)
+        }
+        if (intent.hasExtra(EXTRA_TELEMETRY_REFRESH_MS)) {
+            val rawRefresh = intent.getLongExtra(EXTRA_TELEMETRY_REFRESH_MS, telemetryRefreshIntervalMs)
+            telemetryRefreshIntervalMs = if (rawRefresh in HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS) {
+                rawRefresh
+            } else {
+                HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS
+            }
+        }
+        if (intent.hasExtra(EXTRA_THERMAL_ALERT_ENABLED)) {
+            thermalAlertEnabled = intent.getBooleanExtra(EXTRA_THERMAL_ALERT_ENABLED, thermalAlertEnabled)
+            if (!thermalAlertEnabled) {
+                isThermalAlertActive = false
+            }
+        }
+        if (intent.hasExtra(EXTRA_THERMAL_THRESHOLD_C)) {
+            val rawThresh = intent.getIntExtra(EXTRA_THERMAL_THRESHOLD_C, thermalAlertThresholdC)
+            thermalAlertThresholdC = if (rawThresh in HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C) {
+                rawThresh
+            } else {
+                HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
+            }
+        }
+        if (intent.hasExtra(EXTRA_SHOW_LIVE_NET_SPEED)) {
+            val nextNet = intent.getBooleanExtra(EXTRA_SHOW_LIVE_NET_SPEED, showLiveNetSpeed)
+            if (!nextNet && showLiveNetSpeed) {
+                resetTrafficCounters()
+            }
+            showLiveNetSpeed = nextNet
+        }
+        if (intent.hasExtra(EXTRA_SMART_CHARGE_ENABLED)) {
+            smartChargeAlarmEnabled = intent.getBooleanExtra(EXTRA_SMART_CHARGE_ENABLED, smartChargeAlarmEnabled)
+        }
+        if (intent.hasExtra(EXTRA_SMART_CHARGE_TARGET)) {
+            val rawTarget = intent.getIntExtra(EXTRA_SMART_CHARGE_TARGET, smartChargeTargetPercent)
+            smartChargeTargetPercent = if (rawTarget in HyperShieldSettingsState.SMART_CHARGE_TARGET_OPTIONS) {
+                rawTarget
+            } else {
+                HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
+            }
+        }
         intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
             autoGamePackages = list.toSet()
             if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
@@ -365,6 +430,16 @@ class FloatingFpsService : Service() {
             HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY,
             HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
         )
+        lockHudPosition = state.lockHudPosition
+        telemetryRefreshIntervalMs = state.telemetryRefreshIntervalMs
+        thermalAlertEnabled = state.thermalAlertEnabled
+        thermalAlertThresholdC = state.thermalAlertThresholdC
+        if (!state.showLiveNetSpeed && showLiveNetSpeed) {
+            resetTrafficCounters()
+        }
+        showLiveNetSpeed = state.showLiveNetSpeed
+        smartChargeAlarmEnabled = state.smartChargeAlarmEnabled
+        smartChargeTargetPercent = state.smartChargeTargetPercent
         autoGamePackages = state.autoFpsGamePackages
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
             activeSelectedGamePkg = null
@@ -617,11 +692,15 @@ class FloatingFpsService : Service() {
         val (screenW, _) = getScreenBounds()
         val topRightX = (screenW - initialWidthPx - dpToPx(16f)).coerceAtLeast(dpToPx(16f))
 
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            if (lockHudPosition) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0
+
         val params = WindowManager.LayoutParams(
             initialWidthPx,
             initialHeightPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            baseFlags,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -640,6 +719,7 @@ class FloatingFpsService : Service() {
             private var initialTouchY = 0f
 
             override fun onTouch(v: View, event: MotionEvent): Boolean {
+                if (lockHudPosition) return false
                 val lp = layoutParams ?: return false
                 return when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
@@ -726,13 +806,15 @@ class FloatingFpsService : Service() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(18f).toFloat()
             setColor(Color.parseColor("#E60B0F17"))
-            setStroke(dpToPx(1.5f), Color.parseColor("#8000E5FF"))
+            setStroke(dpToPx(1.5f), COLOR_BORDER_NORMAL)
         }.also { overlayBackground = it }
 
+        bg.setStroke(dpToPx(1.5f), if (isThermalAlertActive) COLOR_RED else COLOR_BORDER_NORMAL)
         if (root.background !== bg) {
             root.background = bg
         }
         root.alpha = activeOpacity
+        root.isClickable = !lockHudPosition
 
         val padH = dpToPx(12f)
         val padV = dpToPx(if (activeHeightDp <= 68) 6f else 8f)
@@ -805,6 +887,11 @@ class FloatingFpsService : Service() {
                 val (screenW, screenH) = getScreenBounds()
                 lp.width = targetWidthPx
                 lp.height = finalHeightPx
+                lp.flags = if (lockHudPosition) {
+                    lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                } else {
+                    lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                }
                 val maxX = (screenW - lp.width).coerceAtLeast(0)
                 val maxY = (screenH - lp.height).coerceAtLeast(0)
                 lp.x = lp.x.coerceIn(0, maxX)
@@ -921,7 +1008,40 @@ class FloatingFpsService : Service() {
 
     private fun updateOverlayMetrics(refreshHz: Int = getRealRefreshRateHz()) {
         val clampedFps = latestFps.coerceIn(0, refreshHz)
-        val tempC = getRealBatteryTempC()
+        val tempC = if (smartChargeAlarmEnabled) {
+            val battery = HardwareTelemetry.getBatteryTelemetry(this)
+            SmartChargingMonitor.evaluate(
+                context = this,
+                battery = battery,
+                enabled = true,
+                targetPercent = smartChargeTargetPercent,
+            )
+            battery.temperatureC
+        } else {
+            getRealBatteryTempC()
+        }
+
+        val thermalTriggered = thermalAlertEnabled && tempC >= thermalAlertThresholdC.toFloat()
+        if (thermalTriggered != isThermalAlertActive) {
+            isThermalAlertActive = thermalTriggered
+            overlayBackground?.setStroke(
+                dpToPx(1.5f),
+                if (thermalTriggered) COLOR_RED else COLOR_BORDER_NORMAL,
+            )
+        }
+        if (thermalTriggered) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (lastThermalVibrationElapsedMs == 0L ||
+                (nowElapsed - lastThermalVibrationElapsedMs) >= THERMAL_VIBRATION_COOLDOWN_MS
+            ) {
+                lastThermalVibrationElapsedMs = nowElapsed
+                triggerThermalVibration()
+            }
+        }
+
+        if (showLiveNetSpeed) {
+            latestNetSpeedText = sampleLiveNetSpeed()
+        }
 
         val primary = primaryTextView
         val secondary = secondaryTextView
@@ -936,18 +1056,28 @@ class FloatingFpsService : Service() {
 
             primary.setTextColor(fpsColor)
 
+            val tempToken = "%.1f°C".format(tempC)
+            val netSuffix = if (showLiveNetSpeed) " • $latestNetSpeedText" else ""
+
             when (activePreset) {
                 FpsOverlayPreset.MINI -> {
-                    primary.text = "%d FPS/Hz • %.1f°C".format(clampedFps, tempC)
+                    val line = "%d FPS/Hz • %s%s".format(clampedFps, tempToken, netSuffix)
+                    primary.text = highlightThermalText(line, tempToken, thermalTriggered)
                 }
                 FpsOverlayPreset.MEDIUM -> {
                     primary.text = "Display: %d FPS / %dHz".format(clampedFps, refreshHz)
-                    secondary.text = "%.1f ms • %.1f°C".format(latestFrameMs, tempC)
+                    val secLine = "%.1f ms • %s%s".format(latestFrameMs, tempToken, netSuffix)
+                    secondary.text = highlightThermalText(secLine, tempToken, thermalTriggered)
                 }
                 FpsOverlayPreset.LARGE -> {
                     primary.text = "Display FPS: %d / %dHz".format(clampedFps, refreshHz)
-                    secondary.text = "Frame: %.1f ms • Temp: %.1f°C".format(latestFrameMs, tempC)
-                    tertiary.text = "Free RAM: %.2f GB".format(freeRamGb)
+                    val secLine = "Frame: %.1f ms • Temp: %s".format(latestFrameMs, tempToken)
+                    secondary.text = highlightThermalText(secLine, tempToken, thermalTriggered)
+                    tertiary.text = if (showLiveNetSpeed) {
+                        "RAM: %.2f GB • %s".format(freeRamGb, latestNetSpeedText)
+                    } else {
+                        "Free RAM: %.2f GB".format(freeRamGb)
+                    }
                 }
             }
 
@@ -956,6 +1086,86 @@ class FloatingFpsService : Service() {
             }
         }
         hudSidebarController?.updateLiveMetrics(clampedFps, tempC)
+    }
+
+    private fun highlightThermalText(
+        fullText: String,
+        tempToken: String,
+        highlight: Boolean,
+    ): CharSequence {
+        if (!highlight) return fullText
+        val startIdx = fullText.indexOf(tempToken)
+        if (startIdx < 0) return fullText
+        return SpannableString(fullText).apply {
+            setSpan(
+                ForegroundColorSpan(COLOR_RED),
+                startIdx,
+                startIdx + tempToken.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+    }
+
+    private fun resetTrafficCounters() {
+        lastTrafficRxBytes = TrafficStats.UNSUPPORTED.toLong()
+        lastTrafficTxBytes = TrafficStats.UNSUPPORTED.toLong()
+        lastTrafficSampleElapsedMs = 0L
+        latestNetSpeedText = "↓ 0 B/s"
+    }
+
+    private fun sampleLiveNetSpeed(): String {
+        val now = SystemClock.elapsedRealtime()
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
+            return "↓ 0 B/s"
+        }
+
+        val prevElapsed = lastTrafficSampleElapsedMs
+        val prevRx = lastTrafficRxBytes
+        val prevTx = lastTrafficTxBytes
+
+        lastTrafficRxBytes = rx
+        lastTrafficTxBytes = tx
+        lastTrafficSampleElapsedMs = now
+
+        if (prevElapsed == 0L || prevRx == TrafficStats.UNSUPPORTED.toLong() || prevTx == TrafficStats.UNSUPPORTED.toLong()) {
+            return latestNetSpeedText
+        }
+
+        val deltaMs = (now - prevElapsed).coerceAtLeast(100L)
+        val deltaRx = (rx - prevRx).coerceAtLeast(0L)
+        val deltaTx = (tx - prevTx).coerceAtLeast(0L)
+        val rxPerSec = (deltaRx * 1_000L) / deltaMs
+        val txPerSec = (deltaTx * 1_000L) / deltaMs
+
+        return if (rxPerSec == 0L && txPerSec > 0L) {
+            formatCompactSpeed(txPerSec, "↑")
+        } else {
+            formatCompactSpeed(rxPerSec, "↓")
+        }
+    }
+
+    private fun formatCompactSpeed(bytesPerSec: Long, arrow: String): String = when {
+        bytesPerSec >= 1_048_576L -> "$arrow %.1f MB/s".format(bytesPerSec / 1_048_576.0)
+        bytesPerSec >= 1_024L -> "$arrow ${bytesPerSec / 1_024L} KB/s"
+        else -> "$arrow $bytesPerSec B/s"
+    }
+
+    private fun triggerThermalVibration() {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            vibrator?.vibrate(
+                VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE),
+            )
+        } catch (_: Exception) {
+            // Vibrator unavailable or restricted
+        }
     }
 
     private fun getRealRefreshRateHz(): Int {
@@ -998,7 +1208,7 @@ class FloatingFpsService : Service() {
         private const val NOTIFICATION_ID = 1042
         private const val USAGE_POLL_INTERVAL_MS = 1_000L
         private const val FPS_WINDOW_NS = 1_000_000_000L
-        private const val UI_UPDATE_INTERVAL_NS = 300_000_000L
+        private const val THERMAL_VIBRATION_COOLDOWN_MS = 60_000L
 
         const val ACTION_UPDATE = "com.rahuldebnath.hypershield.fps.ACTION_UPDATE"
         const val ACTION_STOP = "com.rahuldebnath.hypershield.fps.ACTION_STOP"
@@ -1014,11 +1224,19 @@ class FloatingFpsService : Service() {
         const val EXTRA_EDGE_HANDLE_WIDTH_DP = "extra_edge_handle_width_dp"
         const val EXTRA_EDGE_HANDLE_HEIGHT_DP = "extra_edge_handle_height_dp"
         const val EXTRA_EDGE_HANDLE_OPACITY = "extra_edge_handle_opacity"
+        const val EXTRA_LOCK_HUD_POSITION = "extra_lock_hud_position"
+        const val EXTRA_TELEMETRY_REFRESH_MS = "extra_telemetry_refresh_ms"
+        const val EXTRA_THERMAL_ALERT_ENABLED = "extra_thermal_alert_enabled"
+        const val EXTRA_THERMAL_THRESHOLD_C = "extra_thermal_threshold_c"
+        const val EXTRA_SHOW_LIVE_NET_SPEED = "extra_show_live_net_speed"
+        const val EXTRA_SMART_CHARGE_ENABLED = "extra_smart_charge_enabled"
+        const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
 
         private val COLOR_EMERALD = Color.parseColor("#10B981")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
         private val COLOR_RED = Color.parseColor("#EF4444")
+        private val COLOR_BORDER_NORMAL = Color.parseColor("#8000E5FF")
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
@@ -1057,6 +1275,13 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_EDGE_HANDLE_WIDTH_DP, state.edgeHandleWidthDp)
                 putExtra(EXTRA_EDGE_HANDLE_HEIGHT_DP, state.edgeHandleHeightDp)
                 putExtra(EXTRA_EDGE_HANDLE_OPACITY, state.edgeHandleOpacity)
+                putExtra(EXTRA_LOCK_HUD_POSITION, state.lockHudPosition)
+                putExtra(EXTRA_TELEMETRY_REFRESH_MS, state.telemetryRefreshIntervalMs)
+                putExtra(EXTRA_THERMAL_ALERT_ENABLED, state.thermalAlertEnabled)
+                putExtra(EXTRA_THERMAL_THRESHOLD_C, state.thermalAlertThresholdC)
+                putExtra(EXTRA_SHOW_LIVE_NET_SPEED, state.showLiveNetSpeed)
+                putExtra(EXTRA_SMART_CHARGE_ENABLED, state.smartChargeAlarmEnabled)
+                putExtra(EXTRA_SMART_CHARGE_TARGET, state.smartChargeTargetPercent)
                 putStringArrayListExtra(
                     EXTRA_AUTO_GAME_PACKAGES,
                     ArrayList(state.autoFpsGamePackages),

@@ -23,6 +23,7 @@ import com.rahuldebnath.hypershield.hardware.MediaCleanerRepository
 import com.rahuldebnath.hypershield.hardware.PackageInspector
 import com.rahuldebnath.hypershield.hardware.RamTelemetry
 import com.rahuldebnath.hypershield.hardware.SecurityDiagnosticReport
+import com.rahuldebnath.hypershield.hardware.SmartChargingMonitor
 import com.rahuldebnath.hypershield.hardware.StorageTelemetry
 import com.rahuldebnath.hypershield.updater.ApkInstallResult
 import com.rahuldebnath.hypershield.updater.UpdateCheckResult
@@ -147,8 +148,16 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     private val systemPowerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            _batteryTelemetry.value = HardwareTelemetry.getBatteryTelemetry(appContext)
+            val battery = HardwareTelemetry.getBatteryTelemetry(appContext)
+            _batteryTelemetry.value = battery
             _isPowerSaveMode.value = HardwareTelemetry.isPowerSaveMode(appContext)
+            val currentSettings = settings.value
+            SmartChargingMonitor.evaluate(
+                context = appContext,
+                battery = battery,
+                enabled = currentSettings.smartChargeAlarmEnabled,
+                targetPercent = currentSettings.smartChargeTargetPercent,
+            )
         }
     }
 
@@ -189,12 +198,20 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun refreshLiveHardware() {
-        _batteryTelemetry.value = HardwareTelemetry.getBatteryTelemetry(appContext)
+        val battery = HardwareTelemetry.getBatteryTelemetry(appContext)
+        _batteryTelemetry.value = battery
         _isPowerSaveMode.value = HardwareTelemetry.isPowerSaveMode(appContext)
         _ramTelemetry.value = HardwareTelemetry.getRamTelemetry(appContext)
         _storageTelemetry.value = HardwareTelemetry.getStorageTelemetry()
         _deviceInfo.value = HardwareTelemetry.getDeviceInfo(appContext)
         _permissionsSnapshot.value = readPermissionSnapshot()
+        val currentSettings = settings.value
+        SmartChargingMonitor.evaluate(
+            context = appContext,
+            battery = battery,
+            enabled = currentSettings.smartChargeAlarmEnabled,
+            targetPercent = currentSettings.smartChargeTargetPercent,
+        )
     }
 
     fun runOptimizeScan() {
@@ -447,6 +464,103 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             preferences.setEdgeHandleOpacity(clamped)
             val updated = settings.value.copy(edgeHandleOpacity = clamped)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setLockHudPosition(locked: Boolean) {
+        viewModelScope.launch {
+            preferences.setLockHudPosition(locked)
+            val updated = settings.value.copy(lockHudPosition = locked)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setTelemetryRefreshIntervalMs(intervalMs: Long) {
+        val valid = if (intervalMs in HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS) {
+            intervalMs
+        } else {
+            HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS
+        }
+        viewModelScope.launch {
+            preferences.setTelemetryRefreshIntervalMs(valid)
+            val updated = settings.value.copy(telemetryRefreshIntervalMs = valid)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setThermalAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setThermalAlertEnabled(enabled)
+            val updated = settings.value.copy(thermalAlertEnabled = enabled)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setThermalAlertThresholdC(thresholdC: Int) {
+        val valid = if (thresholdC in HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C) {
+            thresholdC
+        } else {
+            HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
+        }
+        viewModelScope.launch {
+            preferences.setThermalAlertThresholdC(valid)
+            val updated = settings.value.copy(thermalAlertThresholdC = valid)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setShowLiveNetSpeed(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setShowLiveNetSpeed(enabled)
+            val updated = settings.value.copy(showLiveNetSpeed = enabled)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setSmartChargeAlarmEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setSmartChargeAlarmEnabled(enabled)
+            val updated = settings.value.copy(smartChargeAlarmEnabled = enabled)
+            SmartChargingMonitor.evaluate(
+                context = appContext,
+                battery = _batteryTelemetry.value,
+                enabled = enabled,
+                targetPercent = updated.smartChargeTargetPercent,
+            )
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setSmartChargeTargetPercent(targetPercent: Int) {
+        val valid = if (targetPercent in HyperShieldSettingsState.SMART_CHARGE_TARGET_OPTIONS) {
+            targetPercent
+        } else {
+            HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
+        }
+        viewModelScope.launch {
+            preferences.setSmartChargeTargetPercent(valid)
+            val updated = settings.value.copy(smartChargeTargetPercent = valid)
+            SmartChargingMonitor.evaluate(
+                context = appContext,
+                battery = _batteryTelemetry.value,
+                enabled = updated.smartChargeAlarmEnabled,
+                targetPercent = valid,
+            )
             if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly || updated.fpsEdgeSidebarEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }

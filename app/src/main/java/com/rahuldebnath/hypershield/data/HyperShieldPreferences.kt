@@ -46,6 +46,13 @@ data class HyperShieldSettingsState(
     val edgeHandleWidthDp: Int = DEFAULT_EDGE_HANDLE_WIDTH_DP,
     val edgeHandleHeightDp: Int = DEFAULT_EDGE_HANDLE_HEIGHT_DP,
     val edgeHandleOpacity: Float = DEFAULT_EDGE_HANDLE_OPACITY,
+    val lockHudPosition: Boolean = false,
+    val telemetryRefreshIntervalMs: Long = DEFAULT_TELEMETRY_REFRESH_MS,
+    val thermalAlertEnabled: Boolean = false,
+    val thermalAlertThresholdC: Int = DEFAULT_THERMAL_THRESHOLD_C,
+    val showLiveNetSpeed: Boolean = false,
+    val smartChargeAlarmEnabled: Boolean = false,
+    val smartChargeTargetPercent: Int = DEFAULT_SMART_CHARGE_TARGET_PERCENT,
     val selectedGamePackages: Set<String> = emptySet(),
     val autoFpsGamePackages: Set<String> = emptySet(),
     val lastSecurityScore: Int = -1,
@@ -77,6 +84,15 @@ data class HyperShieldSettingsState(
         const val MIN_EDGE_HANDLE_OPACITY = 0.15f
         const val MAX_EDGE_HANDLE_OPACITY = 1.0f
         const val DEFAULT_EDGE_HANDLE_OPACITY = 0.55f
+
+        const val DEFAULT_TELEMETRY_REFRESH_MS = 500L
+        val TELEMETRY_REFRESH_OPTIONS_MS = listOf(500L, 1_000L, 2_000L)
+
+        const val DEFAULT_THERMAL_THRESHOLD_C = 44
+        val THERMAL_THRESHOLD_OPTIONS_C = listOf(42, 44, 46)
+
+        const val DEFAULT_SMART_CHARGE_TARGET_PERCENT = 85
+        val SMART_CHARGE_TARGET_OPTIONS = listOf(80, 85, 90, 95)
     }
 }
 
@@ -94,6 +110,13 @@ class HyperShieldPreferences(private val context: Context) {
         val EDGE_HANDLE_WIDTH_DP = intPreferencesKey("edge_handle_width_dp")
         val EDGE_HANDLE_HEIGHT_DP = intPreferencesKey("edge_handle_height_dp")
         val EDGE_HANDLE_OPACITY = floatPreferencesKey("edge_handle_opacity")
+        val LOCK_HUD_POSITION = booleanPreferencesKey("lock_hud_position")
+        val TELEMETRY_REFRESH_INTERVAL_MS = longPreferencesKey("telemetry_refresh_interval_ms")
+        val THERMAL_ALERT_ENABLED = booleanPreferencesKey("thermal_alert_enabled")
+        val THERMAL_ALERT_THRESHOLD_C = intPreferencesKey("thermal_alert_threshold_c")
+        val SHOW_LIVE_NET_SPEED = booleanPreferencesKey("show_live_net_speed")
+        val SMART_CHARGE_ALARM_ENABLED = booleanPreferencesKey("smart_charge_alarm_enabled")
+        val SMART_CHARGE_TARGET_PERCENT = intPreferencesKey("smart_charge_target_percent")
         val SELECTED_GAME_PACKAGES = stringSetPreferencesKey("selected_game_packages")
         val AUTO_FPS_GAME_PACKAGES = stringSetPreferencesKey("auto_fps_game_packages")
         val LAST_SECURITY_SCORE = intPreferencesKey("last_security_score")
@@ -102,6 +125,13 @@ class HyperShieldPreferences(private val context: Context) {
 
     val settingsFlow: Flow<HyperShieldSettingsState> = context.hyperShieldDataStore.data.map { prefs ->
         val preset = FpsOverlayPreset.fromId(prefs[Keys.FPS_OVERLAY_PRESET])
+        val storedRefreshMs = prefs[Keys.TELEMETRY_REFRESH_INTERVAL_MS]
+            ?: HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS
+        val storedThermalC = prefs[Keys.THERMAL_ALERT_THRESHOLD_C]
+            ?: HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
+        val storedChargeTarget = prefs[Keys.SMART_CHARGE_TARGET_PERCENT]
+            ?: HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
+
         HyperShieldSettingsState(
             fpsAlwaysShow = prefs[Keys.FPS_ALWAYS_SHOW] ?: false,
             fpsAutoGamesOnly = prefs[Keys.FPS_AUTO_GAMES_ONLY] ?: false,
@@ -145,6 +175,25 @@ class HyperShieldPreferences(private val context: Context) {
                     HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY,
                     HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
                 ),
+            lockHudPosition = prefs[Keys.LOCK_HUD_POSITION] ?: false,
+            telemetryRefreshIntervalMs = if (storedRefreshMs in HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS) {
+                storedRefreshMs
+            } else {
+                HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS
+            },
+            thermalAlertEnabled = prefs[Keys.THERMAL_ALERT_ENABLED] ?: false,
+            thermalAlertThresholdC = if (storedThermalC in HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C) {
+                storedThermalC
+            } else {
+                HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
+            },
+            showLiveNetSpeed = prefs[Keys.SHOW_LIVE_NET_SPEED] ?: false,
+            smartChargeAlarmEnabled = prefs[Keys.SMART_CHARGE_ALARM_ENABLED] ?: false,
+            smartChargeTargetPercent = if (storedChargeTarget in HyperShieldSettingsState.SMART_CHARGE_TARGET_OPTIONS) {
+                storedChargeTarget
+            } else {
+                HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
+            },
             selectedGamePackages = prefs[Keys.SELECTED_GAME_PACKAGES] ?: emptySet(),
             autoFpsGamePackages = prefs[Keys.AUTO_FPS_GAME_PACKAGES] ?: emptySet(),
             lastSecurityScore = prefs[Keys.LAST_SECURITY_SCORE] ?: -1,
@@ -235,6 +284,49 @@ class HyperShieldPreferences(private val context: Context) {
                 HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
             )
         }
+    }
+
+    suspend fun setLockHudPosition(locked: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.LOCK_HUD_POSITION] = locked }
+    }
+
+    suspend fun setTelemetryRefreshIntervalMs(intervalMs: Long) {
+        val valid = if (intervalMs in HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS) {
+            intervalMs
+        } else {
+            HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS
+        }
+        context.hyperShieldDataStore.edit { it[Keys.TELEMETRY_REFRESH_INTERVAL_MS] = valid }
+    }
+
+    suspend fun setThermalAlertEnabled(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.THERMAL_ALERT_ENABLED] = enabled }
+    }
+
+    suspend fun setThermalAlertThresholdC(thresholdC: Int) {
+        val valid = if (thresholdC in HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C) {
+            thresholdC
+        } else {
+            HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
+        }
+        context.hyperShieldDataStore.edit { it[Keys.THERMAL_ALERT_THRESHOLD_C] = valid }
+    }
+
+    suspend fun setShowLiveNetSpeed(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.SHOW_LIVE_NET_SPEED] = enabled }
+    }
+
+    suspend fun setSmartChargeAlarmEnabled(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.SMART_CHARGE_ALARM_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartChargeTargetPercent(targetPercent: Int) {
+        val valid = if (targetPercent in HyperShieldSettingsState.SMART_CHARGE_TARGET_OPTIONS) {
+            targetPercent
+        } else {
+            HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
+        }
+        context.hyperShieldDataStore.edit { it[Keys.SMART_CHARGE_TARGET_PERCENT] = valid }
     }
 
     suspend fun addSelectedGame(packageName: String) {
