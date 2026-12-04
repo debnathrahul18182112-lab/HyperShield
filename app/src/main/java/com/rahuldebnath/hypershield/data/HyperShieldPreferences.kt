@@ -19,10 +19,15 @@ private val Context.hyperShieldDataStore: DataStore<Preferences> by preferencesD
     name = "hypershield_prefs"
 )
 
-enum class FpsOverlayPreset(val id: String, val label: String) {
-    MINI("MINI", "Mini Pill"),
-    MEDIUM("MEDIUM", "Medium"),
-    LARGE("LARGE", "Large");
+enum class FpsOverlayPreset(
+    val id: String,
+    val label: String,
+    val defaultWidthDp: Int,
+    val defaultHeightDp: Int,
+) {
+    MINI("MINI", "Mini Pill", defaultWidthDp = 172, defaultHeightDp = 58),
+    MEDIUM("MEDIUM", "Medium", defaultWidthDp = 200, defaultHeightDp = 98),
+    LARGE("LARGE", "Large", defaultWidthDp = 228, defaultHeightDp = 132);
 
     companion object {
         fun fromId(id: String?): FpsOverlayPreset = entries.firstOrNull { it.id == id } ?: MINI
@@ -34,13 +39,31 @@ data class HyperShieldSettingsState(
     val fpsAutoGamesOnly: Boolean = false,
     val fpsEdgeSidebarEnabled: Boolean = true,
     val fpsOverlayPreset: FpsOverlayPreset = FpsOverlayPreset.MINI,
+    val fpsOverlayWidthDp: Int = DEFAULT_OVERLAY_WIDTH_DP,
+    val fpsOverlayHeightDp: Int = DEFAULT_OVERLAY_HEIGHT_DP,
     val fpsOverlayScale: Float = 1.0f,
     val fpsOverlayOpacity: Float = 0.88f,
     val selectedGamePackages: Set<String> = emptySet(),
     val autoFpsGamePackages: Set<String> = emptySet(),
     val lastSecurityScore: Int = -1,
     val lastScanTimestamp: Long = 0L,
-)
+) {
+    companion object {
+        const val MIN_OVERLAY_WIDTH_DP = 130
+        const val MAX_OVERLAY_WIDTH_DP = 300
+        const val DEFAULT_OVERLAY_WIDTH_DP = 184
+
+        const val MIN_OVERLAY_HEIGHT_DP = 56
+        const val MAX_OVERLAY_HEIGHT_DP = 180
+        const val DEFAULT_OVERLAY_HEIGHT_DP = 76
+
+        const val MIN_OVERLAY_SCALE = 0.70f
+        const val MAX_OVERLAY_SCALE = 1.35f
+
+        const val MIN_OVERLAY_OPACITY = 0.40f
+        const val MAX_OVERLAY_OPACITY = 1.0f
+    }
+}
 
 class HyperShieldPreferences(private val context: Context) {
 
@@ -49,6 +72,8 @@ class HyperShieldPreferences(private val context: Context) {
         val FPS_AUTO_GAMES_ONLY = booleanPreferencesKey("fps_auto_games_only")
         val FPS_EDGE_SIDEBAR_ENABLED = booleanPreferencesKey("fps_edge_sidebar_enabled")
         val FPS_OVERLAY_PRESET = stringPreferencesKey("fps_overlay_preset")
+        val FPS_OVERLAY_WIDTH_DP = intPreferencesKey("fps_overlay_width_dp")
+        val FPS_OVERLAY_HEIGHT_DP = intPreferencesKey("fps_overlay_height_dp")
         val FPS_OVERLAY_SCALE = floatPreferencesKey("fps_overlay_scale")
         val FPS_OVERLAY_OPACITY = floatPreferencesKey("fps_overlay_opacity")
         val SELECTED_GAME_PACKAGES = stringSetPreferencesKey("selected_game_packages")
@@ -58,13 +83,32 @@ class HyperShieldPreferences(private val context: Context) {
     }
 
     val settingsFlow: Flow<HyperShieldSettingsState> = context.hyperShieldDataStore.data.map { prefs ->
+        val preset = FpsOverlayPreset.fromId(prefs[Keys.FPS_OVERLAY_PRESET])
         HyperShieldSettingsState(
             fpsAlwaysShow = prefs[Keys.FPS_ALWAYS_SHOW] ?: false,
             fpsAutoGamesOnly = prefs[Keys.FPS_AUTO_GAMES_ONLY] ?: false,
             fpsEdgeSidebarEnabled = prefs[Keys.FPS_EDGE_SIDEBAR_ENABLED] ?: true,
-            fpsOverlayPreset = FpsOverlayPreset.fromId(prefs[Keys.FPS_OVERLAY_PRESET]),
-            fpsOverlayScale = (prefs[Keys.FPS_OVERLAY_SCALE] ?: 1.0f).coerceIn(0.65f, 1.35f),
-            fpsOverlayOpacity = (prefs[Keys.FPS_OVERLAY_OPACITY] ?: 0.88f).coerceIn(0.50f, 1.0f),
+            fpsOverlayPreset = preset,
+            fpsOverlayWidthDp = (prefs[Keys.FPS_OVERLAY_WIDTH_DP] ?: preset.defaultWidthDp)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+                    HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+                ),
+            fpsOverlayHeightDp = (prefs[Keys.FPS_OVERLAY_HEIGHT_DP] ?: preset.defaultHeightDp)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+                    HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+                ),
+            fpsOverlayScale = (prefs[Keys.FPS_OVERLAY_SCALE] ?: 1.0f)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+                    HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+                ),
+            fpsOverlayOpacity = (prefs[Keys.FPS_OVERLAY_OPACITY] ?: 0.88f)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+                    HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+                ),
             selectedGamePackages = prefs[Keys.SELECTED_GAME_PACKAGES] ?: emptySet(),
             autoFpsGamePackages = prefs[Keys.AUTO_FPS_GAME_PACKAGES] ?: emptySet(),
             lastSecurityScore = prefs[Keys.LAST_SECURITY_SCORE] ?: -1,
@@ -87,18 +131,46 @@ class HyperShieldPreferences(private val context: Context) {
     }
 
     suspend fun setFpsOverlayPreset(preset: FpsOverlayPreset) {
-        context.hyperShieldDataStore.edit { it[Keys.FPS_OVERLAY_PRESET] = preset.id }
+        context.hyperShieldDataStore.edit {
+            it[Keys.FPS_OVERLAY_PRESET] = preset.id
+            it[Keys.FPS_OVERLAY_WIDTH_DP] = preset.defaultWidthDp
+            it[Keys.FPS_OVERLAY_HEIGHT_DP] = preset.defaultHeightDp
+        }
+    }
+
+    suspend fun setFpsOverlayWidthDp(widthDp: Int) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.FPS_OVERLAY_WIDTH_DP] = widthDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+            )
+        }
+    }
+
+    suspend fun setFpsOverlayHeightDp(heightDp: Int) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.FPS_OVERLAY_HEIGHT_DP] = heightDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+            )
+        }
     }
 
     suspend fun setFpsOverlayScale(scale: Float) {
         context.hyperShieldDataStore.edit {
-            it[Keys.FPS_OVERLAY_SCALE] = scale.coerceIn(0.65f, 1.35f)
+            it[Keys.FPS_OVERLAY_SCALE] = scale.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+                HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+            )
         }
     }
 
     suspend fun setFpsOverlayOpacity(opacity: Float) {
         context.hyperShieldDataStore.edit {
-            it[Keys.FPS_OVERLAY_OPACITY] = opacity.coerceIn(0.50f, 1.0f)
+            it[Keys.FPS_OVERLAY_OPACITY] = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+                HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+            )
         }
     }
 

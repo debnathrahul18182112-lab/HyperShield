@@ -380,6 +380,11 @@ fun HyperShieldApp(
                     onToggleAutoGamesOnly = { viewModel.setFpsAutoGamesOnly(it) },
                     onToggleEdgeSidebar = { viewModel.setFpsEdgeSidebarEnabled(it) },
                     onSelectPreset = { viewModel.setFpsOverlayPreset(it) },
+                    onPreviewOverlayAppearance = { w, h, s, o ->
+                        viewModel.previewFpsOverlayAppearance(w, h, s, o)
+                    },
+                    onChangeWidthDp = { viewModel.setFpsOverlayWidthDp(it) },
+                    onChangeHeightDp = { viewModel.setFpsOverlayHeightDp(it) },
                     onChangeScale = { viewModel.setFpsOverlayScale(it) },
                     onChangeOpacity = { viewModel.setFpsOverlayOpacity(it) },
                     onAddGame = { viewModel.addSelectedGame(it) },

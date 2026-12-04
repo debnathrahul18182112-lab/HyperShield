@@ -293,7 +293,68 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     fun setFpsOverlayPreset(preset: FpsOverlayPreset) {
         viewModelScope.launch {
             preferences.setFpsOverlayPreset(preset)
-            val updated = settings.value.copy(fpsOverlayPreset = preset)
+            val updated = settings.value.copy(
+                fpsOverlayPreset = preset,
+                fpsOverlayWidthDp = preset.defaultWidthDp,
+                fpsOverlayHeightDp = preset.defaultHeightDp,
+            )
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun previewFpsOverlayAppearance(
+        widthDp: Int,
+        heightDp: Int,
+        scale: Float,
+        opacity: Float,
+    ) {
+        val current = settings.value
+        if (!current.fpsAlwaysShow && !current.fpsAutoGamesOnly) return
+        val preview = current.copy(
+            fpsOverlayWidthDp = widthDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+            ),
+            fpsOverlayHeightDp = heightDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+            ),
+            fpsOverlayScale = scale.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+                HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+            ),
+            fpsOverlayOpacity = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+                HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+            ),
+        )
+        FloatingFpsService.syncWithSettings(appContext, preview)
+    }
+
+    fun setFpsOverlayWidthDp(widthDp: Int) {
+        val clamped = widthDp.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+            HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+        )
+        viewModelScope.launch {
+            preferences.setFpsOverlayWidthDp(clamped)
+            val updated = settings.value.copy(fpsOverlayWidthDp = clamped)
+            if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setFpsOverlayHeightDp(heightDp: Int) {
+        val clamped = heightDp.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+        )
+        viewModelScope.launch {
+            preferences.setFpsOverlayHeightDp(clamped)
+            val updated = settings.value.copy(fpsOverlayHeightDp = clamped)
             if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
@@ -301,9 +362,13 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setFpsOverlayScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+            HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+        )
         viewModelScope.launch {
-            preferences.setFpsOverlayScale(scale)
-            val updated = settings.value.copy(fpsOverlayScale = scale)
+            preferences.setFpsOverlayScale(clamped)
+            val updated = settings.value.copy(fpsOverlayScale = clamped)
             if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
@@ -311,9 +376,13 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setFpsOverlayOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+            HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+        )
         viewModelScope.launch {
-            preferences.setFpsOverlayOpacity(opacity)
-            val updated = settings.value.copy(fpsOverlayOpacity = opacity)
+            preferences.setFpsOverlayOpacity(clamped)
+            val updated = settings.value.copy(fpsOverlayOpacity = clamped)
             if (updated.fpsAlwaysShow || updated.fpsAutoGamesOnly) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }

@@ -3,13 +3,16 @@ package com.rahuldebnath.hypershield.ui.screens.tools
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,6 +59,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,7 +68,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -108,6 +119,9 @@ fun FpsTurboTab(
     onToggleAutoGamesOnly: (Boolean) -> Unit,
     onToggleEdgeSidebar: (Boolean) -> Unit,
     onSelectPreset: (FpsOverlayPreset) -> Unit,
+    onPreviewOverlayAppearance: (widthDp: Int, heightDp: Int, scale: Float, opacity: Float) -> Unit,
+    onChangeWidthDp: (Int) -> Unit,
+    onChangeHeightDp: (Int) -> Unit,
     onChangeScale: (Float) -> Unit,
     onChangeOpacity: (Float) -> Unit,
     onAddGame: (String) -> Unit,
@@ -119,6 +133,39 @@ fun FpsTurboTab(
     val context = LocalContext.current
     var showAddGamePicker by remember { mutableStateOf(false) }
     var localPermissionHint by remember { mutableStateOf<String?>(null) }
+
+    // Smooth local slider states synced with DataStore; service live-preview is throttled to 120ms
+    var sliderWidthDp by remember(settings.fpsOverlayWidthDp) {
+        mutableFloatStateOf(settings.fpsOverlayWidthDp.toFloat())
+    }
+    var sliderHeightDp by remember(settings.fpsOverlayHeightDp) {
+        mutableFloatStateOf(settings.fpsOverlayHeightDp.toFloat())
+    }
+    var sliderScale by remember(settings.fpsOverlayScale) {
+        mutableFloatStateOf(settings.fpsOverlayScale)
+    }
+    var sliderOpacity by remember(settings.fpsOverlayOpacity) {
+        mutableFloatStateOf(settings.fpsOverlayOpacity)
+    }
+    var lastLiveSyncElapsedMs by remember { mutableLongStateOf(0L) }
+
+    fun pushThrottledPreview(
+        widthDp: Float = sliderWidthDp,
+        heightDp: Float = sliderHeightDp,
+        scale: Float = sliderScale,
+        opacity: Float = sliderOpacity,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLiveSyncElapsedMs >= 120L) {
+            lastLiveSyncElapsedMs = now
+            onPreviewOverlayAppearance(
+                widthDp.roundToInt(),
+                heightDp.roundToInt(),
+                scale,
+                opacity,
+            )
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -561,32 +608,39 @@ fun FpsTurboTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Live Preview Pill
-                Box(
+                // Live Preview Box matching the real floating overlay dimensions & style
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(ObsidianBg)
-                        .padding(vertical = 14.dp),
+                        .padding(horizontal = 8.dp, vertical = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val previewW = sliderWidthDp.dp.coerceAtMost(maxWidth)
+                    val previewH = sliderHeightDp.dp
+                    val padV = if (sliderHeightDp <= 68f) 6.dp else 8.dp
+                    val showPreviewSparkline = settings.fpsOverlayPreset != FpsOverlayPreset.MINI &&
+                        sliderHeightDp >= if (settings.fpsOverlayPreset == FpsOverlayPreset.LARGE) 86f else 74f
+
                     Surface(
-                        modifier = Modifier.alpha(settings.fpsOverlayOpacity),
-                        shape = RoundedCornerShape(
-                            when (settings.fpsOverlayPreset) {
-                                FpsOverlayPreset.MINI -> 20.dp
-                                FpsOverlayPreset.MEDIUM -> 12.dp
-                                FpsOverlayPreset.LARGE -> 14.dp
-                            }
-                        ),
+                        modifier = Modifier
+                            .width(previewW)
+                            .height(previewH)
+                            .alpha(sliderOpacity),
+                        shape = RoundedCornerShape(18.dp),
                         color = Color(0xE60B0F17),
-                        border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.5.dp, Color(0x8000E5FF)),
                     ) {
                         Column(
-                            modifier = Modifier.padding(
-                                horizontal = (12 * settings.fpsOverlayScale).dp,
-                                vertical = (7 * settings.fpsOverlayScale).dp,
-                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = padV),
+                            verticalArrangement = if (showPreviewSparkline) {
+                                Arrangement.spacedBy(2.dp)
+                            } else {
+                                Arrangement.Center
+                            },
                         ) {
                             when (settings.fpsOverlayPreset) {
                                 FpsOverlayPreset.MINI -> {
@@ -594,9 +648,11 @@ fun FpsTurboTab(
                                         text = "${deviceInfo.refreshRateHz} FPS/Hz • 34.2°C",
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (12.5f * settings.fpsOverlayScale).sp,
+                                            fontSize = (13f * sliderScale).sp,
                                         ),
                                         color = HyperEmerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 FpsOverlayPreset.MEDIUM -> {
@@ -604,17 +660,21 @@ fun FpsTurboTab(
                                         text = "Display: ${deviceInfo.refreshRateHz} FPS / ${deviceInfo.refreshRateHz}Hz",
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (13.5f * settings.fpsOverlayScale).sp,
+                                            fontSize = (14f * sliderScale).sp,
                                         ),
                                         color = HyperEmerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "8.3 ms • 34.2°C",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (10.5f * settings.fpsOverlayScale).sp,
+                                            fontSize = (11f * sliderScale).sp,
                                         ),
                                         color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 FpsOverlayPreset.LARGE -> {
@@ -622,26 +682,74 @@ fun FpsTurboTab(
                                         text = "Display FPS: ${deviceInfo.refreshRateHz} / ${deviceInfo.refreshRateHz}Hz",
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (14.5f * settings.fpsOverlayScale).sp,
+                                            fontSize = (14.5f * sliderScale).sp,
                                         ),
                                         color = HyperEmerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "Frame: 8.3 ms • Temp: 34.2°C",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (10.5f * settings.fpsOverlayScale).sp,
+                                            fontSize = (11f * sliderScale).sp,
                                         ),
                                         color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "Free RAM: 4.12 GB",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = (10f * settings.fpsOverlayScale).sp,
+                                            fontSize = (10.5f * sliderScale).sp,
                                         ),
                                         color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                            }
+
+                            if (showPreviewSparkline) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                ) {
+                                    val w = size.width
+                                    val h = size.height
+                                    if (w > 12f && h > 8f) {
+                                        drawRoundRect(
+                                            color = Color(0xFF0F172A),
+                                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                                        )
+                                        drawLine(
+                                            color = Color(0x2694A3B8),
+                                            start = Offset(4.dp.toPx(), h * 0.5f),
+                                            end = Offset(w - 4.dp.toPx(), h * 0.5f),
+                                            strokeWidth = 1.dp.toPx(),
+                                        )
+                                        val pts = listOf(0.74f, 0.80f, 0.78f, 0.88f, 0.85f, 0.92f, 0.90f, 0.95f)
+                                        val pad = 5.dp.toPx()
+                                        val stepX = (w - pad * 2f) / (pts.size - 1)
+                                        val path = Path()
+                                        pts.forEachIndexed { idx, norm ->
+                                            val x = pad + idx * stepX
+                                            val y = (h - pad) - norm * (h - pad * 2f)
+                                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                        }
+                                        drawPath(
+                                            path = path,
+                                            color = HyperEmerald,
+                                            style = Stroke(
+                                                width = 2.dp.toPx(),
+                                                cap = StrokeCap.Round,
+                                                join = StrokeJoin.Round,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -682,26 +790,103 @@ fun FpsTurboTab(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Scale Slider (0.65f to 1.35f)
+                // 1. Overlay Width Slider (130dp to 300dp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Overlay Scale",
+                        text = "Overlay Width",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
                     )
                     Text(
-                        text = "${(settings.fpsOverlayScale * 100).roundToInt()}%",
+                        text = "${sliderWidthDp.roundToInt()} dp",
                         style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = HyperCyan,
                     )
                 }
                 Slider(
-                    value = settings.fpsOverlayScale,
-                    onValueChange = onChangeScale,
-                    valueRange = 0.65f..1.35f,
+                    value = sliderWidthDp,
+                    onValueChange = { value ->
+                        sliderWidthDp = value
+                        pushThrottledPreview(widthDp = value)
+                    },
+                    onValueChangeFinished = {
+                        onChangeWidthDp(sliderWidthDp.roundToInt())
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP.toFloat()..
+                        HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP.toFloat(),
+                    modifier = Modifier.testTag("fps_width_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = HyperCyan,
+                        activeTrackColor = HyperCyan,
+                        inactiveTrackColor = ObsidianBorder,
+                    ),
+                )
+
+                // 2. Overlay Height Slider (56dp to 180dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Overlay Height",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "${sliderHeightDp.roundToInt()} dp",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                    )
+                }
+                Slider(
+                    value = sliderHeightDp,
+                    onValueChange = { value ->
+                        sliderHeightDp = value
+                        pushThrottledPreview(heightDp = value)
+                    },
+                    onValueChangeFinished = {
+                        onChangeHeightDp(sliderHeightDp.roundToInt())
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP.toFloat()..
+                        HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP.toFloat(),
+                    modifier = Modifier.testTag("fps_height_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = HyperCyan,
+                        activeTrackColor = HyperCyan,
+                        inactiveTrackColor = ObsidianBorder,
+                    ),
+                )
+
+                // 3. Text & Content Scale Slider (0.70f to 1.35f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Text & Content Scale",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "${(sliderScale * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                    )
+                }
+                Slider(
+                    value = sliderScale,
+                    onValueChange = { value ->
+                        sliderScale = value
+                        pushThrottledPreview(scale = value)
+                    },
+                    onValueChangeFinished = {
+                        onChangeScale(sliderScale)
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_SCALE..
+                        HyperShieldSettingsState.MAX_OVERLAY_SCALE,
                     modifier = Modifier.testTag("fps_scale_slider"),
                     colors = SliderDefaults.colors(
                         thumbColor = HyperCyan,
@@ -710,7 +895,7 @@ fun FpsTurboTab(
                     ),
                 )
 
-                // Opacity Slider (0.50f to 1.0f)
+                // 4. Overlay Opacity Slider (0.40f to 1.0f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -721,15 +906,22 @@ fun FpsTurboTab(
                         color = TextPrimary,
                     )
                     Text(
-                        text = "${(settings.fpsOverlayOpacity * 100).roundToInt()}%",
+                        text = "${(sliderOpacity * 100).roundToInt()}%",
                         style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = HyperCyan,
                     )
                 }
                 Slider(
-                    value = settings.fpsOverlayOpacity,
-                    onValueChange = onChangeOpacity,
-                    valueRange = 0.50f..1.0f,
+                    value = sliderOpacity,
+                    onValueChange = { value ->
+                        sliderOpacity = value
+                        pushThrottledPreview(opacity = value)
+                    },
+                    onValueChangeFinished = {
+                        onChangeOpacity(sliderOpacity)
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_OVERLAY_OPACITY..
+                        HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
                     modifier = Modifier.testTag("fps_opacity_slider"),
                     colors = SliderDefaults.colors(
                         thumbColor = HyperCyan,

@@ -26,6 +26,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.Display
@@ -64,6 +65,7 @@ class FloatingFpsService : Service() {
     private var reloadJob: Job? = null
 
     private var overlayRoot: LinearLayout? = null
+    private var overlayBackground: GradientDrawable? = null
     private var primaryTextView: TextView? = null
     private var secondaryTextView: TextView? = null
     private var tertiaryTextView: TextView? = null
@@ -78,14 +80,25 @@ class FloatingFpsService : Service() {
     private var autoSelectedGamesOnly: Boolean = false
     private var showEdgeSidebarHandle: Boolean = true
     private var activePreset: FpsOverlayPreset = FpsOverlayPreset.MINI
+    private var activeWidthDp: Int = HyperShieldSettingsState.DEFAULT_OVERLAY_WIDTH_DP
+    private var activeHeightDp: Int = HyperShieldSettingsState.DEFAULT_OVERLAY_HEIGHT_DP
     private var activeScale: Float = 1.0f
     private var activeOpacity: Float = 0.88f
     private var autoGamePackages: Set<String> = emptySet()
 
+    private var hasLoadedInitialState: Boolean = false
     private var activeSelectedGamePkg: String? = null
     private var lastProcessedUsageEventTs: Long = 0L
     private var isChoreographerActive = false
     private var isOverlayAdded = false
+
+    private val applyStylingRunnable = Runnable {
+        if (isOverlayAdded) {
+            applyOverlayStyling()
+            updateOverlayMetrics()
+            evaluateOverlayVisibility()
+        }
+    }
 
     // Real 1-second sliding-window Choreographer frame timing (zero fake/random numbers)
     private val frameTimestamps = ArrayDeque<Long>()
@@ -142,6 +155,7 @@ class FloatingFpsService : Service() {
         reloadJob = serviceScope.launch {
             val stored = readPersistedSettings() ?: return@launch
             applySettingsState(stored)
+            hasLoadedInitialState = true
         }
     }
 
@@ -151,45 +165,87 @@ class FloatingFpsService : Service() {
             return START_NOT_STICKY
         }
 
+        // Fast path for live UI slider / toggle updates once initial DataStore state is already loaded
+        if (intent != null && intent.action == ACTION_UPDATE && hasLoadedInitialState) {
+            applyIntentExtras(intent)
+            if (!alwaysShowNormalUse && !autoSelectedGamesOnly) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (!isOverlayAdded || overlayRoot == null) {
+                activateOrStopOverlay()
+            } else {
+                mainHandler.removeCallbacks(applyStylingRunnable)
+                mainHandler.post(applyStylingRunnable)
+                mainHandler.removeCallbacks(usagePollRunnable)
+                if (autoSelectedGamesOnly) {
+                    mainHandler.post(usagePollRunnable)
+                }
+            }
+            return START_STICKY
+        }
+
         reloadJob?.cancel()
         reloadJob = serviceScope.launch {
-            // Always load persisted DataStore state first (handles intent == null START_STICKY restarts & Auto-Wake)
+            // Always load persisted DataStore state first (handles intent == null START_STICKY restarts)
             readPersistedSettings()?.let { stored ->
                 applySettingsState(stored)
+                hasLoadedInitialState = true
             }
 
-            // Overlay any explicit extras provided by live UI updates or Auto-Wake trigger
             if (intent != null) {
-                if (intent.hasExtra(EXTRA_ALWAYS_SHOW)) {
-                    alwaysShowNormalUse = intent.getBooleanExtra(EXTRA_ALWAYS_SHOW, alwaysShowNormalUse)
-                }
-                if (intent.hasExtra(EXTRA_AUTO_GAMES_ONLY)) {
-                    autoSelectedGamesOnly = intent.getBooleanExtra(EXTRA_AUTO_GAMES_ONLY, autoSelectedGamesOnly)
-                }
-                if (intent.hasExtra(EXTRA_SHOW_EDGE_SIDEBAR)) {
-                    showEdgeSidebarHandle = intent.getBooleanExtra(EXTRA_SHOW_EDGE_SIDEBAR, showEdgeSidebarHandle)
-                }
-                intent.getStringExtra(EXTRA_PRESET)?.let {
-                    activePreset = FpsOverlayPreset.fromId(it)
-                }
-                if (intent.hasExtra(EXTRA_SCALE)) {
-                    activeScale = intent.getFloatExtra(EXTRA_SCALE, activeScale).coerceIn(0.65f, 1.35f)
-                }
-                if (intent.hasExtra(EXTRA_OPACITY)) {
-                    activeOpacity = intent.getFloatExtra(EXTRA_OPACITY, activeOpacity).coerceIn(0.50f, 1.0f)
-                }
-                intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
-                    autoGamePackages = list.toSet()
-                    if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
-                        activeSelectedGamePkg = null
-                    }
-                }
+                applyIntentExtras(intent)
             }
 
             activateOrStopOverlay()
         }
 
         return START_STICKY
+    }
+
+    private fun applyIntentExtras(intent: Intent) {
+        if (intent.hasExtra(EXTRA_ALWAYS_SHOW)) {
+            alwaysShowNormalUse = intent.getBooleanExtra(EXTRA_ALWAYS_SHOW, alwaysShowNormalUse)
+        }
+        if (intent.hasExtra(EXTRA_AUTO_GAMES_ONLY)) {
+            autoSelectedGamesOnly = intent.getBooleanExtra(EXTRA_AUTO_GAMES_ONLY, autoSelectedGamesOnly)
+        }
+        if (intent.hasExtra(EXTRA_SHOW_EDGE_SIDEBAR)) {
+            showEdgeSidebarHandle = intent.getBooleanExtra(EXTRA_SHOW_EDGE_SIDEBAR, showEdgeSidebarHandle)
+        }
+        intent.getStringExtra(EXTRA_PRESET)?.let {
+            activePreset = FpsOverlayPreset.fromId(it)
+        }
+        if (intent.hasExtra(EXTRA_WIDTH_DP)) {
+            activeWidthDp = intent.getIntExtra(EXTRA_WIDTH_DP, activeWidthDp).coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+            )
+        }
+        if (intent.hasExtra(EXTRA_HEIGHT_DP)) {
+            activeHeightDp = intent.getIntExtra(EXTRA_HEIGHT_DP, activeHeightDp).coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+            )
+        }
+        if (intent.hasExtra(EXTRA_SCALE)) {
+            activeScale = intent.getFloatExtra(EXTRA_SCALE, activeScale).coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+                HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+            )
+        }
+        if (intent.hasExtra(EXTRA_OPACITY)) {
+            activeOpacity = intent.getFloatExtra(EXTRA_OPACITY, activeOpacity).coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+                HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+            )
+        }
+        intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
+            autoGamePackages = list.toSet()
+            if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
+                activeSelectedGamePkg = null
+            }
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -209,6 +265,7 @@ class FloatingFpsService : Service() {
         reloadJob?.cancel()
         serviceScope.cancel()
         stopFrameTracking()
+        mainHandler.removeCallbacks(applyStylingRunnable)
         mainHandler.removeCallbacks(usagePollRunnable)
         hudSidebarController?.destroy()
         hudSidebarController = null
@@ -223,6 +280,7 @@ class FloatingFpsService : Service() {
             isOverlayAdded = false
         }
         overlayRoot = null
+        overlayBackground = null
         sparklineView = null
         _isServiceRunning.value = false
         super.onDestroy()
@@ -243,8 +301,22 @@ class FloatingFpsService : Service() {
         autoSelectedGamesOnly = state.fpsAutoGamesOnly
         showEdgeSidebarHandle = state.fpsEdgeSidebarEnabled
         activePreset = state.fpsOverlayPreset
-        activeScale = state.fpsOverlayScale.coerceIn(0.65f, 1.35f)
-        activeOpacity = state.fpsOverlayOpacity.coerceIn(0.50f, 1.0f)
+        activeWidthDp = state.fpsOverlayWidthDp.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+            HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+        )
+        activeHeightDp = state.fpsOverlayHeightDp.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+        )
+        activeScale = state.fpsOverlayScale.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+            HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+        )
+        activeOpacity = state.fpsOverlayOpacity.coerceIn(
+            HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+            HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+        )
         autoGamePackages = state.autoFpsGamePackages
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
             activeSelectedGamePkg = null
@@ -306,12 +378,8 @@ class FloatingFpsService : Service() {
         }
     }
 
-    private fun clampFpsPillToScreenBounds() {
-        val root = overlayRoot ?: return
-        val lp = layoutParams ?: return
-        if (!isOverlayAdded) return
-
-        val (screenW, screenH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    private fun getScreenBounds(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 val bounds = windowManager.currentWindowMetrics.bounds
                 bounds.width() to bounds.height()
@@ -321,9 +389,16 @@ class FloatingFpsService : Service() {
         } else {
             resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
         }
+    }
 
-        val pillW = root.width.takeIf { it > 0 } ?: dpToPx(140f)
-        val pillH = root.height.takeIf { it > 0 } ?: dpToPx(64f)
+    private fun clampFpsPillToScreenBounds() {
+        val root = overlayRoot ?: return
+        val lp = layoutParams ?: return
+        if (!isOverlayAdded) return
+
+        val (screenW, screenH) = getScreenBounds()
+        val pillW = lp.width.takeIf { it > 0 } ?: root.width.takeIf { it > 0 } ?: dpToPx(activeWidthDp.toFloat())
+        val pillH = lp.height.takeIf { it > 0 } ?: root.height.takeIf { it > 0 } ?: dpToPx(activeHeightDp.toFloat())
         val maxX = (screenW - pillW).coerceAtLeast(0)
         val maxY = (screenH - pillH).coerceAtLeast(0)
 
@@ -407,33 +482,74 @@ class FloatingFpsService : Service() {
     }
 
     private fun createOverlayView() {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPx(18f).toFloat()
+            setColor(Color.parseColor("#E60B0F17"))
+            setStroke(dpToPx(1.5f), Color.parseColor("#8000E5FF"))
+        }
+        overlayBackground = bg
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.START
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            clipChildren = true
+            clipToPadding = true
             isClickable = true
+            background = bg
+            alpha = activeOpacity
         }
 
         val primary = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             setTextColor(COLOR_EMERALD)
             includeFontPadding = false
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         }
 
         val secondary = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#CBD5E1"))
             includeFontPadding = false
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dpToPx(2.5f)
+            }
         }
 
         val tertiary = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#94A3B8"))
             includeFontPadding = false
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dpToPx(2.5f)
+            }
         }
 
         val sparkline = FpsSparklineView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dpToPx(122f), dpToPx(30f)).apply {
-                topMargin = dpToPx(6f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ).apply {
+                topMargin = dpToPx(5f)
             }
         }
 
@@ -442,16 +558,21 @@ class FloatingFpsService : Service() {
         root.addView(tertiary)
         root.addView(sparkline)
 
+        val initialWidthPx = dpToPx(activeWidthDp.toFloat())
+        val initialHeightPx = dpToPx(activeHeightDp.toFloat())
+        val (screenW, _) = getScreenBounds()
+        val topRightX = (screenW - initialWidthPx - dpToPx(16f)).coerceAtLeast(dpToPx(16f))
+
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            initialWidthPx,
+            initialHeightPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dpToPx(16f)
-            y = dpToPx(96f)
+            x = topRightX
+            y = dpToPx(88f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -475,8 +596,13 @@ class FloatingFpsService : Service() {
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        lp.x = initialX + (event.rawX - initialTouchX).roundToInt()
-                        lp.y = initialY + (event.rawY - initialTouchY).roundToInt()
+                        val (curScreenW, curScreenH) = getScreenBounds()
+                        val boxW = lp.width.takeIf { it > 0 } ?: root.width
+                        val boxH = lp.height.takeIf { it > 0 } ?: root.height
+                        val maxX = (curScreenW - boxW).coerceAtLeast(0)
+                        val maxY = (curScreenH - boxH).coerceAtLeast(0)
+                        lp.x = (initialX + (event.rawX - initialTouchX).roundToInt()).coerceIn(0, maxX)
+                        lp.y = (initialY + (event.rawY - initialTouchY).roundToInt()).coerceIn(0, maxY)
                         if (isOverlayAdded) {
                             try {
                                 windowManager.updateViewLayout(root, lp)
@@ -514,18 +640,21 @@ class FloatingFpsService : Service() {
         } catch (_: SecurityException) {
             isOverlayAdded = false
             overlayRoot = null
+            overlayBackground = null
             sparklineView = null
             _lastOverlayError.value = "Display over other apps permission is required to show the Floating FPS HUD."
             stopSelf()
         } catch (_: IllegalStateException) {
             isOverlayAdded = false
             overlayRoot = null
+            overlayBackground = null
             sparklineView = null
             _lastOverlayError.value = "Overlay window could not be attached right now. Please try toggling again."
             stopSelf()
         } catch (_: Exception) {
             isOverlayAdded = false
             overlayRoot = null
+            overlayBackground = null
             sparklineView = null
             _lastOverlayError.value = "Unable to display the Floating FPS overlay on this screen."
             stopSelf()
@@ -538,79 +667,94 @@ class FloatingFpsService : Service() {
         val secondary = secondaryTextView ?: return
         val tertiary = tertiaryTextView ?: return
 
-        val bg = GradientDrawable().apply {
+        // Reuse the persistent rounded GradientDrawable so background never disappears or flashes
+        val bg = overlayBackground ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(
-                when (activePreset) {
-                    FpsOverlayPreset.MINI -> 20f
-                    FpsOverlayPreset.MEDIUM -> 14f
-                    FpsOverlayPreset.LARGE -> 16f
-                } * activeScale
-            ).toFloat()
+            cornerRadius = dpToPx(18f).toFloat()
             setColor(Color.parseColor("#E60B0F17"))
-            setStroke(dpToPx(1.2f), Color.parseColor("#6600E5FF"))
+            setStroke(dpToPx(1.5f), Color.parseColor("#8000E5FF"))
+        }.also { overlayBackground = it }
+
+        if (root.background !== bg) {
+            root.background = bg
         }
-        root.background = bg
         root.alpha = activeOpacity
 
-        val padH = dpToPx(
-            when (activePreset) {
-                FpsOverlayPreset.MINI -> 11f
-                FpsOverlayPreset.MEDIUM -> 12f
-                FpsOverlayPreset.LARGE -> 14f
-            } * activeScale
-        )
-        val padV = dpToPx(
-            when (activePreset) {
-                FpsOverlayPreset.MINI -> 6f
-                FpsOverlayPreset.MEDIUM -> 8f
-                FpsOverlayPreset.LARGE -> 10f
-            } * activeScale
-        )
+        val padH = dpToPx(12f)
+        val padV = dpToPx(if (activeHeightDp <= 68) 6f else 8f)
         root.setPadding(padH, padV, padH, padV)
 
+        val targetWidthPx = dpToPx(activeWidthDp.toFloat())
+        val requestedHeightPx = dpToPx(activeHeightDp.toFloat())
+
+        val primarySp: Float
+        val secondarySp: Float
+        val tertiarySp: Float
         when (activePreset) {
             FpsOverlayPreset.MINI -> {
-                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * activeScale)
+                primarySp = 13f * activeScale
+                secondarySp = 0f
+                tertiarySp = 0f
+                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, primarySp)
                 secondary.visibility = View.GONE
                 tertiary.visibility = View.GONE
-                sparklineView?.visibility = View.GONE
             }
             FpsOverlayPreset.MEDIUM -> {
-                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * activeScale)
-                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * activeScale)
+                primarySp = 14f * activeScale
+                secondarySp = 11f * activeScale
+                tertiarySp = 0f
+                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, primarySp)
+                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, secondarySp)
                 secondary.visibility = View.VISIBLE
                 tertiary.visibility = View.GONE
-                sparklineView?.let { graph ->
-                    graph.visibility = View.VISIBLE
-                    graph.layoutParams = LinearLayout.LayoutParams(
-                        dpToPx(122f * activeScale),
-                        dpToPx(30f * activeScale),
-                    ).apply {
-                        topMargin = dpToPx(6f * activeScale)
-                    }
-                }
             }
             FpsOverlayPreset.LARGE -> {
-                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f * activeScale)
-                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * activeScale)
-                tertiary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f * activeScale)
+                primarySp = 14.5f * activeScale
+                secondarySp = 11f * activeScale
+                tertiarySp = 10.5f * activeScale
+                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, primarySp)
+                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, secondarySp)
+                tertiary.setTextSize(TypedValue.COMPLEX_UNIT_SP, tertiarySp)
                 secondary.visibility = View.VISIBLE
                 tertiary.visibility = View.VISIBLE
-                sparklineView?.let { graph ->
-                    graph.visibility = View.VISIBLE
-                    graph.layoutParams = LinearLayout.LayoutParams(
-                        dpToPx(148f * activeScale),
-                        dpToPx(36f * activeScale),
-                    ).apply {
-                        topMargin = dpToPx(6f * activeScale)
-                    }
-                }
             }
+        }
+
+        // Calculate exact minimum height needed for visible single-line text so lines never clip or overlap
+        val lineSpacingPx = dpToPx(3f)
+        val estimatedTextHeightPx = when (activePreset) {
+            FpsOverlayPreset.MINI -> spToPx(primarySp * 1.25f)
+            FpsOverlayPreset.MEDIUM -> spToPx(primarySp * 1.25f) + spToPx(secondarySp * 1.25f) + lineSpacingPx
+            FpsOverlayPreset.LARGE -> spToPx(primarySp * 1.25f) +
+                spToPx(secondarySp * 1.25f) +
+                spToPx(tertiarySp * 1.25f) +
+                lineSpacingPx * 2
+        }
+        val minTextContainerHeightPx = estimatedTextHeightPx + (padV * 2)
+        val finalHeightPx = maxOf(requestedHeightPx, minTextContainerHeightPx)
+
+        // Expand/shrink sparkline dynamically to fill all remaining height in Medium & Large modes
+        val remainingForSparklinePx = finalHeightPx - minTextContainerHeightPx - dpToPx(5f)
+        sparklineView?.let { graph ->
+            val showSparkline = activePreset != FpsOverlayPreset.MINI && remainingForSparklinePx >= dpToPx(18f)
+            graph.visibility = if (showSparkline) View.VISIBLE else View.GONE
+        }
+
+        root.gravity = if (sparklineView?.visibility == View.VISIBLE) {
+            Gravity.TOP or Gravity.START
+        } else {
+            Gravity.CENTER_VERTICAL or Gravity.START
         }
 
         if (isOverlayAdded) {
             layoutParams?.let { lp ->
+                val (screenW, screenH) = getScreenBounds()
+                lp.width = targetWidthPx
+                lp.height = finalHeightPx
+                val maxX = (screenW - lp.width).coerceAtLeast(0)
+                val maxY = (screenH - lp.height).coerceAtLeast(0)
+                lp.x = lp.x.coerceIn(0, maxX)
+                lp.y = lp.y.coerceIn(0, maxY)
                 try {
                     windowManager.updateViewLayout(root, lp)
                 } catch (_: Exception) {
@@ -775,6 +919,9 @@ class FloatingFpsService : Service() {
     private fun dpToPx(dp: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics).roundToInt()
 
+    private fun spToPx(sp: Float): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics).roundToInt()
+
     companion object {
         private const val CHANNEL_ID = "hypershield_fps_hud_channel"
         private const val NOTIFICATION_ID = 1042
@@ -789,6 +936,8 @@ class FloatingFpsService : Service() {
         const val EXTRA_AUTO_GAMES_ONLY = "extra_auto_games_only"
         const val EXTRA_SHOW_EDGE_SIDEBAR = "extra_show_edge_sidebar"
         const val EXTRA_PRESET = "extra_preset"
+        const val EXTRA_WIDTH_DP = "extra_width_dp"
+        const val EXTRA_HEIGHT_DP = "extra_height_dp"
         const val EXTRA_SCALE = "extra_scale"
         const val EXTRA_OPACITY = "extra_opacity"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
@@ -827,6 +976,8 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_AUTO_GAMES_ONLY, state.fpsAutoGamesOnly)
                 putExtra(EXTRA_SHOW_EDGE_SIDEBAR, state.fpsEdgeSidebarEnabled)
                 putExtra(EXTRA_PRESET, state.fpsOverlayPreset.id)
+                putExtra(EXTRA_WIDTH_DP, state.fpsOverlayWidthDp)
+                putExtra(EXTRA_HEIGHT_DP, state.fpsOverlayHeightDp)
                 putExtra(EXTRA_SCALE, state.fpsOverlayScale)
                 putExtra(EXTRA_OPACITY, state.fpsOverlayOpacity)
                 putStringArrayListExtra(
@@ -835,7 +986,15 @@ class FloatingFpsService : Service() {
                 )
             }
             try {
-                ContextCompat.startForegroundService(context, intent)
+                if (_isServiceRunning.value) {
+                    try {
+                        context.startService(intent)
+                    } catch (_: IllegalStateException) {
+                        ContextCompat.startForegroundService(context, intent)
+                    }
+                } else {
+                    ContextCompat.startForegroundService(context, intent)
+                }
                 _lastOverlayError.value = null
             } catch (_: SecurityException) {
                 _isServiceRunning.value = false

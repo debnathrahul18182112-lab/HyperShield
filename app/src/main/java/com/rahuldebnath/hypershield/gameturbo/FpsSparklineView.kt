@@ -86,7 +86,7 @@ class FpsSparklineView(context: Context) : View(context) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        if (w < dpToPx(24f) || h < dpToPx(14f)) return
 
         bgRect.set(0f, 0f, w, h)
         canvas.drawRoundRect(bgRect, cornerRadiusPx, cornerRadiusPx, bgPaint)
@@ -107,9 +107,9 @@ class FpsSparklineView(context: Context) : View(context) {
         linePaint.color = strokeColor
 
         val plotLeft = paddingPx
-        val plotRight = w - paddingPx
+        val plotRight = max(plotLeft + 2f, w - paddingPx)
         val plotTop = paddingPx + dpToPx(1.5f)
-        val plotBottom = h - paddingPx - dpToPx(1f)
+        val plotBottom = max(plotTop + 2f, h - paddingPx - dpToPx(1f))
         val plotWidth = max(1f, plotRight - plotLeft)
         val plotHeight = max(1f, plotBottom - plotTop)
         val scaleTop = max(60, maxFpsScale).toFloat()
