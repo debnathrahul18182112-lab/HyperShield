@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -203,6 +204,12 @@ class FloatingFpsService : Service() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        hudSidebarController?.onConfigurationChanged()
+        clampFpsPillToScreenBounds()
+    }
+
     override fun onDestroy() {
         reloadJob?.cancel()
         serviceScope.cancel()
@@ -301,6 +308,36 @@ class FloatingFpsService : Service() {
             sendBroadcast(restartIntent)
         } catch (_: Exception) {
             // Ignore if broadcast cannot be sent
+        }
+    }
+
+    private fun clampFpsPillToScreenBounds() {
+        val root = overlayRoot ?: return
+        val lp = layoutParams ?: return
+        if (!isOverlayAdded) return
+
+        val (screenW, screenH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val bounds = windowManager.currentWindowMetrics.bounds
+                bounds.width() to bounds.height()
+            } catch (_: Exception) {
+                resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+            }
+        } else {
+            resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+        }
+
+        val pillW = root.width.takeIf { it > 0 } ?: dpToPx(140f)
+        val pillH = root.height.takeIf { it > 0 } ?: dpToPx(64f)
+        val maxX = (screenW - pillW).coerceAtLeast(0)
+        val maxY = (screenH - pillH).coerceAtLeast(0)
+
+        lp.x = lp.x.coerceIn(0, maxX)
+        lp.y = lp.y.coerceIn(0, maxY)
+        try {
+            windowManager.updateViewLayout(root, lp)
+        } catch (_: Exception) {
+            // Ignore if detached during rotation
         }
     }
 
@@ -412,6 +449,10 @@ class FloatingFpsService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = dpToPx(16f)
             y = dpToPx(96f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         root.setOnTouchListener(object : View.OnTouchListener {
