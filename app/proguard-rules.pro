@@ -1,24 +1,23 @@
-# HyperShield R8 / ProGuard Rules
+# HyperShield R8 / ProGuard Hardening Rules
+# Obfuscates internal ViewModels, inspectors, telemetry, and helpers while preserving manifest entry points.
 
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# Keep Floating FPS Turbo service and overlay classes
--keep class com.rahuldebnath.hypershield.gameturbo.** { *; }
-
-# Keep HyperShield data models, hardware telemetry, preferences, and updater classes
--keep class com.rahuldebnath.hypershield.data.** { *; }
--keep class com.rahuldebnath.hypershield.hardware.** { *; }
--keep class com.rahuldebnath.hypershield.updater.** { *; }
-
-# Keep MainActivity and Android components
+# Keep Android manifest-declared components
 -keep public class com.example.MainActivity { *; }
+-keep public class com.rahuldebnath.hypershield.gameturbo.FloatingFpsService { *; }
+-keep public class com.rahuldebnath.hypershield.gameturbo.FpsServiceRestartReceiver { *; }
 -keep class * extends android.app.Service { *; }
--keep class * extends android.accessibilityservice.AccessibilityService { *; }
 -keep class * extends android.content.BroadcastReceiver { *; }
--keep class * extends androidx.lifecycle.ViewModel {
-    <init>(...);
+
+# Keep ViewModel constructors instantiated by ViewModelProvider
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    public <init>(...);
 }
+
+# Keep update metadata model
+-keep class com.rahuldebnath.hypershield.updater.UpdateInfo { *; }
 
 # Kotlin Coroutines & DataStore safety
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}

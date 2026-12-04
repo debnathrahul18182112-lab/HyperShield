@@ -131,6 +131,7 @@ fun HyperShieldApp(
 
     val permissions by viewModel.permissionsSnapshot.collectAsStateWithLifecycle()
     val isFpsRunning by viewModel.isFpsServiceRunning.collectAsStateWithLifecycle()
+    val fpsOverlayNotice by viewModel.fpsOverlayNotice.collectAsStateWithLifecycle()
     val launcherApps by viewModel.launcherApps.collectAsStateWithLifecycle()
     val allInstalledApps by viewModel.allInstalledApps.collectAsStateWithLifecycle()
     val isLoadingApps by viewModel.isLoadingApps.collectAsStateWithLifecycle()
@@ -367,6 +368,8 @@ fun HyperShieldApp(
                     permissions = permissions,
                     deviceInfo = deviceInfo,
                     isFpsServiceRunning = isFpsRunning,
+                    fpsOverlayNotice = fpsOverlayNotice,
+                    onDismissOverlayNotice = { viewModel.clearFpsOverlayNotice() },
                     launcherApps = launcherApps,
                     allInstalledApps = allInstalledApps,
                     isLoadingApps = isLoadingApps,

@@ -356,7 +356,7 @@ class HudSidebarController(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        val (fpsCard, fpsValueTv) = buildMetricCard("DISPLAY FPS", "$latestFps FPS", COLOR_EMERALD)
+        val (fpsCard, fpsValueTv) = buildMetricCard("DISPLAY FPS / Hz", "$latestFps FPS", COLOR_EMERALD)
         val (tempCard, tempValueTv) = buildMetricCard("BATTERY TEMP", "%.1f°C".format(latestTempC), COLOR_CYAN)
         panelFpsValueView = fpsValueTv
         panelTempValueView = tempValueTv
@@ -538,9 +538,14 @@ class HudSidebarController(
     private fun trimBackgroundRam() {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
         val beforeInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(beforeInfo)
+        try {
+            am.getMemoryInfo(beforeInfo)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Unable to read memory info right now", Toast.LENGTH_SHORT).show()
+            return
+        }
 
-        var killedCount = 0
+        var permissionRestricted = false
         try {
             val running = am.runningAppProcesses.orEmpty()
             for (proc in running) {
@@ -550,27 +555,39 @@ class HudSidebarController(
                     if (pkg != context.packageName && !pkg.startsWith("com.android.systemui")) {
                         try {
                             am.killBackgroundProcesses(pkg)
-                            killedCount++
+                        } catch (_: SecurityException) {
+                            permissionRestricted = true
+                        } catch (_: IllegalStateException) {
+                            // Process state changed
                         } catch (_: Exception) {
                             // Skip protected system process
                         }
                     }
                 }
             }
+        } catch (_: SecurityException) {
+            permissionRestricted = true
+        } catch (_: IllegalStateException) {
+            // Safe fallback on restricted Android versions
         } catch (_: Exception) {
             // Safe fallback on restricted Android versions
         }
 
         val afterInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(afterInfo)
+        try {
+            am.getMemoryInfo(afterInfo)
+        } catch (_: Exception) {
+            return
+        }
         val freedBytes = (afterInfo.availMem - beforeInfo.availMem).coerceAtLeast(0L)
         val availText = HardwareTelemetry.formatBytes(afterInfo.availMem)
-        val msg = if (freedBytes > 1_048_576L) {
-            "Freed ${HardwareTelemetry.formatBytes(freedBytes)} • Available RAM: $availText"
-        } else if (killedCount > 0) {
-            "Trimmed $killedCount background app(s) • Available RAM: $availText"
-        } else {
-            "Memory optimized • Available RAM: $availText"
+        val msg = when {
+            freedBytes > 1_048_576L ->
+                "Freed ${HardwareTelemetry.formatBytes(freedBytes)} RAM • Available: $availText"
+            permissionRestricted ->
+                "Background RAM trim restricted by OS • Available: $availText"
+            else ->
+                "Available RAM: $availText (0 MB reclaimed)"
         }
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }

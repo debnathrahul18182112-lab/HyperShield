@@ -56,7 +56,6 @@ import com.rahuldebnath.hypershield.ui.components.StatusPill
 import com.rahuldebnath.hypershield.ui.theme.HyperAmber
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
-import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
@@ -66,9 +65,9 @@ import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
 private enum class RiskFilter(val label: String) {
     ALL("All"),
-    HIGH("High"),
-    MEDIUM("Medium"),
-    LOW("Low"),
+    HIGH("3+ Perms"),
+    MEDIUM("1–2 Perms"),
+    LOW("0 Perms"),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -112,8 +111,8 @@ fun PermissionAuditTab(
         item {
             ObsidianCard {
                 SectionHeader(
-                    title = "Sensitive Permission Audit",
-                    subtitle = "Checks Camera, Mic, Location, Contacts, Overlay & Install Apps",
+                    title = "Permission Exposure",
+                    subtitle = "Granted Camera, Mic, Location, Contacts, Overlay & Install permissions",
                     trailing = {
                         IconButton(
                             onClick = onRefreshAudit,
@@ -132,9 +131,9 @@ fun PermissionAuditTab(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    RiskCounterBox("HIGH", highCount, HyperRed, Modifier.weight(1f))
-                    RiskCounterBox("MEDIUM", mediumCount, HyperAmber, Modifier.weight(1f))
-                    RiskCounterBox("LOW", lowCount, HyperEmerald, Modifier.weight(1f))
+                    RiskCounterBox("3+ PERMS", highCount, HyperAmber, Modifier.weight(1f))
+                    RiskCounterBox("1–2 PERMS", mediumCount, HyperCyan, Modifier.weight(1f))
+                    RiskCounterBox("0 PERMS", lowCount, HyperEmerald, Modifier.weight(1f))
                 }
             }
         }
@@ -172,8 +171,8 @@ fun PermissionAuditTab(
                     val selected = activeFilter == filter
                     val chipColor = when (filter) {
                         RiskFilter.ALL -> HyperCyan
-                        RiskFilter.HIGH -> HyperRed
-                        RiskFilter.MEDIUM -> HyperAmber
+                        RiskFilter.HIGH -> HyperAmber
+                        RiskFilter.MEDIUM -> HyperCyan
                         RiskFilter.LOW -> HyperEmerald
                     }
                     FilterChip(
@@ -224,7 +223,7 @@ fun PermissionAuditTab(
             item {
                 ObsidianCard {
                     Text(
-                        text = "No user apps match this risk filter.",
+                        text = "No user apps match this permission exposure filter.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                     )
@@ -232,15 +231,21 @@ fun PermissionAuditTab(
             }
         } else {
             items(filtered, key = { it.packageName }) { app ->
-                val riskAccent = when (app.riskLevel) {
-                    RiskLevel.HIGH -> HyperRed
-                    RiskLevel.MEDIUM -> HyperAmber
+                val exposureAccent = when (app.riskLevel) {
+                    RiskLevel.HIGH -> HyperAmber
+                    RiskLevel.MEDIUM -> HyperCyan
                     RiskLevel.LOW -> HyperEmerald
+                }
+                val permCount = app.sensitivePermissions.size
+                val exposureBadgeText = when (permCount) {
+                    0 -> "0 Perms"
+                    1 -> "1 Perm"
+                    else -> "$permCount Perms"
                 }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = ObsidianCardElevated,
-                    border = BorderStroke(1.dp, riskAccent.copy(alpha = 0.35f)),
+                    border = BorderStroke(1.dp, exposureAccent.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -275,7 +280,7 @@ fun PermissionAuditTab(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            StatusPill(text = app.riskLevel.label, accentColor = riskAccent)
+                            StatusPill(text = exposureBadgeText, accentColor = exposureAccent)
                         }
 
                         if (app.sensitivePermissions.isNotEmpty()) {

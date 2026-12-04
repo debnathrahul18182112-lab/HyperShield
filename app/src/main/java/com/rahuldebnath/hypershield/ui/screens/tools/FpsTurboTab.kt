@@ -75,6 +75,7 @@ import androidx.core.content.ContextCompat
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
+import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.InstalledAppEntry
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.PermissionSnapshot
@@ -100,6 +101,8 @@ fun FpsTurboTab(
     permissions: PermissionSnapshot,
     deviceInfo: DeviceHardwareInfo,
     isFpsServiceRunning: Boolean,
+    overlayNotice: String?,
+    onDismissOverlayNotice: () -> Unit,
     launcherApps: List<InstalledAppEntry>,
     onToggleAlwaysShow: (Boolean) -> Unit,
     onToggleAutoGamesOnly: (Boolean) -> Unit,
@@ -115,22 +118,34 @@ fun FpsTurboTab(
 ) {
     val context = LocalContext.current
     var showAddGamePicker by remember { mutableStateOf(false) }
+    var localPermissionHint by remember { mutableStateOf<String?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) {
+    ) { granted ->
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            localPermissionHint = "Notifications are optional, but enabling them keeps the Floating FPS HUD status visible on Android 13+."
+        }
         onRefreshPermissions()
     }
 
     fun requestNotificationIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
+            val granted = try {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            } catch (_: Exception) {
+                true
+            }
             if (!granted) {
                 try {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } catch (_: SecurityException) {
+                    localPermissionHint = "Enable Notifications for HyperShield in App Info if the FPS HUD notification is hidden."
+                } catch (_: IllegalStateException) {
+                    // Safely ignore if activity cannot launch runtime prompt
                 } catch (_: Exception) {
                     // Safely ignore if activity cannot launch runtime prompt
                 }
@@ -190,13 +205,13 @@ fun FpsTurboTab(
                         )
                         Column {
                             Text(
-                                text = "Zero-Root Floating FPS HUD",
+                                text = "Display FPS / Hz HUD (Zero-Root)",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Real Choreographer timing • ${deviceInfo.refreshRateHz}Hz Panel",
+                                text = "Live display/compositor frame rate • ${deviceInfo.refreshRateHz}Hz Panel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                             )
@@ -206,6 +221,50 @@ fun FpsTurboTab(
                         text = if (isFpsServiceRunning) "ACTIVE" else "STANDBY",
                         accentColor = if (isFpsServiceRunning) HyperEmerald else TextSecondary,
                     )
+                }
+            }
+        }
+
+        // Graceful Permission / Fallback Notice Banner
+        val activeBanner = overlayNotice ?: localPermissionHint
+        if (!activeBanner.isNullOrBlank()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = HyperAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, HyperAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fps_permission_notice_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = activeBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HyperAmber,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                localPermissionHint = null
+                                onDismissOverlayNotice()
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss notice",
+                                tint = HyperAmber,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -237,10 +296,11 @@ fun FpsTurboTab(
             }
         }
 
-        // 1-Tap Auto-Wake Protection Card (Survives RAM Clean & Clear Recents)
+        // Play-Protect-Safe Background Survival Controls (Battery Unrestricted + Conditional Xiaomi/Redmi/Poco Autostart)
         item {
+            val isXiaomiOem = remember { HardwareTelemetry.isXiaomiOemDevice() }
             ObsidianCard(
-                borderColor = if (permissions.hasAutoWakeAccessibility) {
+                borderColor = if (permissions.isBatteryUnrestricted) {
                     HyperEmerald.copy(alpha = 0.5f)
                 } else {
                     HyperCyan.copy(alpha = 0.45f)
@@ -257,20 +317,20 @@ fun FpsTurboTab(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = "Auto-Wake Protection",
-                            tint = if (permissions.hasAutoWakeAccessibility) HyperEmerald else HyperCyan,
+                            imageVector = Icons.Rounded.BatteryChargingFull,
+                            contentDescription = "Background Survival",
+                            tint = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
                             modifier = Modifier.size(22.dp),
                         )
                         Column {
                             Text(
-                                text = "Auto-Wake After RAM Clean (Accessibility)",
+                                text = "Background Survival",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Automatically wakes Floating FPS & Edge Sidebar when a selected game launches — even after RAM Cleaner or Game Turbo clears background apps.",
+                                text = "Prevent Android from sleeping the Floating FPS HUD and Edge Sidebar during gameplay.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                             )
@@ -278,42 +338,9 @@ fun FpsTurboTab(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     StatusPill(
-                        text = if (permissions.hasAutoWakeAccessibility) "ON" else "OFF",
-                        accentColor = if (permissions.hasAutoWakeAccessibility) HyperEmerald else HyperAmber,
+                        text = if (permissions.isBatteryUnrestricted) "UNRESTRICTED" else "OPTIMIZED",
+                        accentColor = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperAmber,
                     )
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.hasAutoWakeAccessibility) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = ObsidianBg,
-                        border = BorderStroke(1.dp, ObsidianBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "Android 13–16 sideloaded APK: If Accessibility is restricted, tap App Info → ⋮ → Allow restricted settings first.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            TextButton(
-                                onClick = { SystemSettingsNavigator.openAppInfo(context, context.packageName) },
-                                modifier = Modifier.testTag("fps_auto_wake_app_info_button"),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Text("App Info", color = HyperCyan, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -323,19 +350,25 @@ fun FpsTurboTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
-                        onClick = { SystemSettingsNavigator.openAccessibilitySettings(context) },
+                        onClick = { SystemSettingsNavigator.openBatteryOptimizationSettings(context) },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("fps_auto_wake_accessibility_button"),
+                            .testTag("fps_battery_unrestricted_button"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (permissions.hasAutoWakeAccessibility) HyperEmerald else HyperCyan,
+                            containerColor = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
                             contentColor = Color(0xFF001F24),
                         ),
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryChargingFull,
+                            contentDescription = "Battery Unrestricted",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (permissions.hasAutoWakeAccessibility) "Accessibility ON" else "Enable Auto-Wake",
+                            text = if (permissions.isBatteryUnrestricted) "Battery Unrestricted" else "Set Unrestricted",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -343,33 +376,32 @@ fun FpsTurboTab(
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = { SystemSettingsNavigator.openBatteryOptimizationSettings(context) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("fps_battery_unrestricted_button"),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan.copy(alpha = 0.65f),
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BatteryChargingFull,
-                            contentDescription = "Battery Unrestricted",
-                            tint = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (permissions.isBatteryUnrestricted) "Unrestricted" else "Battery Unrestricted",
-                            color = if (permissions.isBatteryUnrestricted) HyperEmerald else HyperCyan,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (isXiaomiOem) {
+                        OutlinedButton(
+                            onClick = { SystemSettingsNavigator.openXiaomiAutostartSettings(context) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("fps_oem_autostart_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.65f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "OEM Autostart",
+                                tint = HyperCyan,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "OEM Autostart",
+                                color = HyperCyan,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -414,8 +446,10 @@ fun FpsTurboTab(
                         checked = settings.fpsAlwaysShow,
                         onCheckedChange = { checked ->
                             if (checked && !permissions.hasOverlay) {
+                                localPermissionHint = "Grant 'Display over other apps' first, then return to enable Always Show."
                                 SystemSettingsNavigator.openOverlayPermissionSettings(context)
                             } else {
+                                localPermissionHint = null
                                 if (checked) requestNotificationIfNeeded()
                                 onToggleAlwaysShow(checked)
                             }
@@ -453,11 +487,16 @@ fun FpsTurboTab(
                         checked = settings.fpsAutoGamesOnly,
                         onCheckedChange = { checked ->
                             when {
-                                checked && !permissions.hasOverlay ->
+                                checked && !permissions.hasOverlay -> {
+                                    localPermissionHint = "Grant 'Display over other apps' first so the FPS HUD can render over games."
                                     SystemSettingsNavigator.openOverlayPermissionSettings(context)
-                                checked && !permissions.hasUsageAccess ->
+                                }
+                                checked && !permissions.hasUsageAccess -> {
+                                    localPermissionHint = "Grant 'Usage Access' so HyperShield can detect when your selected games open."
                                     SystemSettingsNavigator.openUsageAccessSettings(context)
+                                }
                                 else -> {
+                                    localPermissionHint = null
                                     if (checked) requestNotificationIfNeeded()
                                     onToggleAutoGamesOnly(checked)
                                 }
@@ -552,7 +591,7 @@ fun FpsTurboTab(
                             when (settings.fpsOverlayPreset) {
                                 FpsOverlayPreset.MINI -> {
                                     Text(
-                                        text = "${deviceInfo.refreshRateHz} FPS • 34.2°C",
+                                        text = "${deviceInfo.refreshRateHz} FPS/Hz • 34.2°C",
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = (12.5f * settings.fpsOverlayScale).sp,
@@ -562,7 +601,7 @@ fun FpsTurboTab(
                                 }
                                 FpsOverlayPreset.MEDIUM -> {
                                     Text(
-                                        text = "${deviceInfo.refreshRateHz} FPS  (${deviceInfo.refreshRateHz}Hz)",
+                                        text = "Display: ${deviceInfo.refreshRateHz} FPS / ${deviceInfo.refreshRateHz}Hz",
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = (13.5f * settings.fpsOverlayScale).sp,
@@ -580,7 +619,7 @@ fun FpsTurboTab(
                                 }
                                 FpsOverlayPreset.LARGE -> {
                                     Text(
-                                        text = "${deviceInfo.refreshRateHz} FPS  |  ${deviceInfo.refreshRateHz}Hz",
+                                        text = "Display FPS: ${deviceInfo.refreshRateHz} / ${deviceInfo.refreshRateHz}Hz",
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontSize = (14.5f * settings.fpsOverlayScale).sp,

@@ -1,6 +1,7 @@
 package com.rahuldebnath.hypershield.hardware
 
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -67,20 +68,42 @@ object SystemSettingsNavigator {
         )
     }
 
-    fun openAccessibilitySettings(context: Context) {
-        launchFirstAvailable(
-            context,
-            listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS)),
-        )
-    }
-
     fun openBatteryOptimizationSettings(context: Context) {
+        val directRequest = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}"),
+        )
         launchFirstAvailable(
             context,
             listOf(
+                directRequest,
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
                 appDetailsIntent(context.packageName),
                 Intent(Settings.ACTION_SETTINGS),
+            ),
+        )
+    }
+
+    fun openXiaomiAutostartSettings(context: Context) {
+        val autostartIntent = Intent().apply {
+            component = ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity",
+            )
+        }
+        val miuiPermIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+            setClassName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.permissions.PermissionsEditorActivity",
+            )
+            putExtra("extra_pkgname", context.packageName)
+        }
+        launchFirstAvailable(
+            context,
+            listOf(
+                autostartIntent,
+                miuiPermIntent,
+                appDetailsIntent(context.packageName),
             ),
         )
     }

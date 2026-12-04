@@ -56,14 +56,8 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "Decoding upload keystore from KEYSTORE_BASE64 secret..."
             echo "$KEYSTORE_BASE64" | base64 --decode > .keystore/upload-key.jks
-          elif [ ! -f .keystore/upload-key.jks ] && [ -f debug.keystore.base64 ]; then
-            echo "Decoding fallback keystore from debug.keystore.base64..."
-            base64 --decode debug.keystore.base64 > .keystore/upload-key.jks
-            STORE_PASS="android"
-            KEY_PASS="android"
-            ALIAS="androiddebugkey"
           elif [ ! -f .keystore/upload-key.jks ]; then
-            echo "Auto-generating persistent PKCS12 keystore once..."
+            echo "Auto-generating persistent PKCS12 keystore once (alias: $ALIAS)..."
             keytool -genkeypair -v \
               -storetype PKCS12 \
               -keystore .keystore/upload-key.jks \

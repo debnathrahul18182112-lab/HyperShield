@@ -1,6 +1,5 @@
 package com.rahuldebnath.hypershield.hardware
 
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.NotificationManager
@@ -16,8 +15,6 @@ import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
 import android.view.Display
-import android.view.accessibility.AccessibilityManager
-import com.rahuldebnath.hypershield.gameturbo.GameAutoWakeService
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -322,25 +319,39 @@ object HardwareTelemetry {
         )
     }
 
-    fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
+    fun hasOverlayPermission(context: Context): Boolean = try {
+        Settings.canDrawOverlays(context)
+    } catch (_: SecurityException) {
+        false
+    } catch (_: Exception) {
+        false
+    }
 
     fun hasUsageStatsPermission(context: Context): Boolean {
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName,
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName,
-            )
+        return try {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName,
+                )
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        } catch (_: Exception) {
+            false
         }
-        return mode == AppOpsManager.MODE_ALLOWED
     }
 
     fun isPowerSaveMode(context: Context): Boolean {
@@ -358,32 +369,6 @@ object HardwareTelemetry {
         return nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
     }
 
-    fun isAutoWakeAccessibilityEnabled(context: Context): Boolean {
-        if (GameAutoWakeService.isServiceConnected.value) return true
-        val expectedClass = GameAutoWakeService::class.java.name
-        try {
-            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-            val enabledList = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
-            val matched = enabledList.any { info ->
-                val svc = info.resolveInfo?.serviceInfo
-                svc != null && svc.packageName == context.packageName && svc.name == expectedClass
-            }
-            if (matched) return true
-        } catch (_: Exception) {
-            // Fall through to Settings.Secure check
-        }
-        return try {
-            val enabledSetting = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            ).orEmpty()
-            enabledSetting.contains(expectedClass) ||
-                enabledSetting.contains("${context.packageName}/.gameturbo.GameAutoWakeService")
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         return try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
@@ -391,6 +376,17 @@ object HardwareTelemetry {
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun isXiaomiOemDevice(): Boolean {
+        val mfg = Build.MANUFACTURER.orEmpty().lowercase()
+        val brand = Build.BRAND.orEmpty().lowercase()
+        return mfg.contains("xiaomi") ||
+            mfg.contains("redmi") ||
+            mfg.contains("poco") ||
+            brand.contains("xiaomi") ||
+            brand.contains("redmi") ||
+            brand.contains("poco")
     }
 
     fun formatBytes(bytes: Long): String {

@@ -52,7 +52,6 @@ data class PermissionSnapshot(
     val hasUsageAccess: Boolean = false,
     val hasDndAccess: Boolean = false,
     val isDndActive: Boolean = false,
-    val hasAutoWakeAccessibility: Boolean = false,
     val isBatteryUnrestricted: Boolean = false,
 )
 
@@ -68,6 +67,11 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     )
 
     val isFpsServiceRunning: StateFlow<Boolean> = FloatingFpsService.isServiceRunning
+    val fpsOverlayNotice: StateFlow<String?> = FloatingFpsService.lastOverlayError
+
+    fun clearFpsOverlayNotice() {
+        FloatingFpsService.clearOverlayError()
+    }
 
     private val _deviceInfo = MutableStateFlow(HardwareTelemetry.getDeviceInfo(appContext))
     val deviceInfo: StateFlow<DeviceHardwareInfo> = _deviceInfo.asStateFlow()
@@ -422,6 +426,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
             val result = UpdateChecker.downloadApk(
                 context = appContext,
                 apkUrl = info.downloadUrl,
+                expectedSha256 = info.sha256,
                 onProgress = { percent ->
                     _updateDownloadState.value = UpdateDownloadState.Downloading(percent)
                 },
@@ -447,7 +452,8 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun triggerApkInstall(apkFile: File) {
-        when (val installResult = UpdateChecker.installDownloadedApk(appContext, apkFile)) {
+        val expectedSha256 = _updateInfo.value?.sha256
+        when (val installResult = UpdateChecker.installDownloadedApk(appContext, apkFile, expectedSha256)) {
             is ApkInstallResult.Launched -> {
                 _updateDownloadState.value = UpdateDownloadState.ReadyToInstall(
                     apkFile = apkFile,
@@ -483,7 +489,6 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         hasUsageAccess = HardwareTelemetry.hasUsageStatsPermission(appContext),
         hasDndAccess = HardwareTelemetry.isDndAccessGranted(appContext),
         isDndActive = HardwareTelemetry.isDndEnabled(appContext),
-        hasAutoWakeAccessibility = HardwareTelemetry.isAutoWakeAccessibilityEnabled(appContext),
         isBatteryUnrestricted = HardwareTelemetry.isIgnoringBatteryOptimizations(appContext),
     )
 }

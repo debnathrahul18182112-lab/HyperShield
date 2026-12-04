@@ -184,11 +184,6 @@ class FloatingFpsService : Service() {
                         activeSelectedGamePkg = null
                     }
                 }
-                intent.getStringExtra(EXTRA_WAKE_GAME_PACKAGE)?.let { wokenPkg ->
-                    if (wokenPkg.isNotBlank() && wokenPkg in autoGamePackages) {
-                        activeSelectedGamePkg = wokenPkg
-                    }
-                }
             }
 
             activateOrStopOverlay()
@@ -352,7 +347,15 @@ class FloatingFpsService : Service() {
                 0
             }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notif, serviceType)
+            _lastOverlayError.value = null
+        } catch (_: SecurityException) {
+            _lastOverlayError.value = "Notification or foreground permission missing — enable notifications for HyperShield."
+            stopSelf()
+        } catch (_: IllegalStateException) {
+            _lastOverlayError.value = "Android blocked starting the floating HUD in the background. Open HyperShield to start it."
+            stopSelf()
         } catch (_: Exception) {
+            _lastOverlayError.value = "Unable to start Floating FPS HUD service right now."
             stopSelf()
         }
     }
@@ -507,10 +510,24 @@ class FloatingFpsService : Service() {
         try {
             windowManager.addView(root, params)
             isOverlayAdded = true
+            _lastOverlayError.value = null
+        } catch (_: SecurityException) {
+            isOverlayAdded = false
+            overlayRoot = null
+            sparklineView = null
+            _lastOverlayError.value = "Display over other apps permission is required to show the Floating FPS HUD."
+            stopSelf()
+        } catch (_: IllegalStateException) {
+            isOverlayAdded = false
+            overlayRoot = null
+            sparklineView = null
+            _lastOverlayError.value = "Overlay window could not be attached right now. Please try toggling again."
+            stopSelf()
         } catch (_: Exception) {
             isOverlayAdded = false
             overlayRoot = null
             sparklineView = null
+            _lastOverlayError.value = "Unable to display the Floating FPS overlay on this screen."
             stopSelf()
         }
     }
@@ -707,14 +724,14 @@ class FloatingFpsService : Service() {
 
         when (activePreset) {
             FpsOverlayPreset.MINI -> {
-                primary.text = "%d FPS • %.1f°C".format(clampedFps, tempC)
+                primary.text = "%d FPS/Hz • %.1f°C".format(clampedFps, tempC)
             }
             FpsOverlayPreset.MEDIUM -> {
-                primary.text = "%d FPS  (%dHz)".format(clampedFps, refreshHz)
+                primary.text = "Display: %d FPS / %dHz".format(clampedFps, refreshHz)
                 secondary.text = "%.1f ms • %.1f°C".format(latestFrameMs, tempC)
             }
             FpsOverlayPreset.LARGE -> {
-                primary.text = "%d FPS  |  %dHz".format(clampedFps, refreshHz)
+                primary.text = "Display FPS: %d / %dHz".format(clampedFps, refreshHz)
                 secondary.text = "Frame: %.1f ms • Temp: %.1f°C".format(latestFrameMs, tempC)
                 tertiary.text = "Free RAM: %.2f GB".format(freeRamGb)
             }
@@ -775,7 +792,6 @@ class FloatingFpsService : Service() {
         const val EXTRA_SCALE = "extra_scale"
         const val EXTRA_OPACITY = "extra_opacity"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
-        const val EXTRA_WAKE_GAME_PACKAGE = "extra_wake_game_package"
 
         private val COLOR_EMERALD = Color.parseColor("#10B981")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
@@ -784,10 +800,23 @@ class FloatingFpsService : Service() {
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
 
+        private val _lastOverlayError = MutableStateFlow<String?>(null)
+        val lastOverlayError: StateFlow<String?> = _lastOverlayError.asStateFlow()
+
+        fun clearOverlayError() {
+            _lastOverlayError.value = null
+        }
+
         fun syncWithSettings(context: Context, state: HyperShieldSettingsState) {
-            val shouldRun = (state.fpsAlwaysShow || state.fpsAutoGamesOnly) &&
-                Settings.canDrawOverlays(context)
-            if (!shouldRun) {
+            val wantsHud = state.fpsAlwaysShow || state.fpsAutoGamesOnly
+            if (!wantsHud) {
+                _lastOverlayError.value = null
+                stop(context)
+                return
+            }
+
+            if (!HardwareTelemetry.hasOverlayPermission(context)) {
+                _lastOverlayError.value = "Grant 'Display over other apps' permission to enable the Floating FPS HUD."
                 stop(context)
                 return
             }
@@ -807,8 +836,16 @@ class FloatingFpsService : Service() {
             }
             try {
                 ContextCompat.startForegroundService(context, intent)
+                _lastOverlayError.value = null
+            } catch (_: SecurityException) {
+                _isServiceRunning.value = false
+                _lastOverlayError.value = "Permission required: allow Display over other apps and Notifications in Settings."
+            } catch (_: IllegalStateException) {
+                _isServiceRunning.value = false
+                _lastOverlayError.value = "Android restricted starting the FPS HUD from the background. Toggle it again from inside HyperShield."
             } catch (_: Exception) {
                 _isServiceRunning.value = false
+                _lastOverlayError.value = "Unable to start Floating FPS HUD service."
             }
         }
 

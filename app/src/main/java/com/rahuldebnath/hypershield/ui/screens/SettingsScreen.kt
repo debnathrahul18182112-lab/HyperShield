@@ -292,7 +292,11 @@ fun UpdateAvailableDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 StatusPill(
-                    text = "v${updateInfo.latestVersion} (Build ${updateInfo.latestVersionCode})",
+                    text = if (updateInfo.latestVersionCode > 0) {
+                        "v${updateInfo.latestVersion} (Build ${updateInfo.latestVersionCode})"
+                    } else {
+                        "v${updateInfo.latestVersion}"
+                    },
                     accentColor = HyperCyan,
                 )
             }

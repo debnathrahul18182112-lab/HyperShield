@@ -323,7 +323,10 @@ fun CleanerScreen(
                 subtitle = "Large files (>20 MB) & downloaded APK packages",
                 trailing = {
                     IconButton(
-                        onClick = onRefreshScan,
+                        onClick = {
+                            selectedIds = emptySet()
+                            onRefreshScan()
+                        },
                         modifier = Modifier.testTag("refresh_cleaner_scan"),
                     ) {
                         Icon(

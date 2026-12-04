@@ -12,9 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class RiskLevel(val label: String) {
-    HIGH("HIGH"),
-    MEDIUM("MEDIUM"),
-    LOW("LOW"),
+    HIGH("Broad Access"),
+    MEDIUM("Moderate"),
+    LOW("Minimal"),
 }
 
 data class InstalledAppEntry(
