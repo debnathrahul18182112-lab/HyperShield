@@ -1,5 +1,6 @@
 package com.rahuldebnath.hypershield.gameturbo
 
+import android.Manifest
 import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.Notification
@@ -12,6 +13,7 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -46,6 +48,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
+import com.rahuldebnath.hypershield.data.GameSessionRecord
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
@@ -55,11 +58,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 class FloatingFpsService : Service() {
@@ -67,6 +74,7 @@ class FloatingFpsService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var preferences: HyperShieldPreferences
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val sessionSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var reloadJob: Job? = null
 
     private var overlayRoot: LinearLayout? = null
@@ -102,14 +110,17 @@ class FloatingFpsService : Service() {
     private var thermalAlertEnabled: Boolean = false
     private var thermalAlertThresholdC: Int = HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
     private var showLiveNetSpeed: Boolean = false
+    private var shizukuProMode: Boolean = false
     private var smartChargeAlarmEnabled: Boolean = false
     private var smartChargeTargetPercent: Int = HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
     private var autoGamePackages: Set<String> = emptySet()
 
     private var hasLoadedInitialState: Boolean = false
     private var activeSelectedGamePkg: String? = null
+    private var activeGameSession: ActiveGameSession? = null
     private var lastProcessedUsageEventTs: Long = 0L
     private var isChoreographerActive = false
+    private var isDisplayListenerRegistered = false
     private var isOverlayAdded = false
     private var isThermalAlertActive = false
     private var lastThermalVibrationElapsedMs: Long = 0L
@@ -117,6 +128,44 @@ class FloatingFpsService : Service() {
     private var lastTrafficTxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
     private var lastTrafficSampleElapsedMs: Long = 0L
     private var latestNetSpeedText: String = "↓ 0 B/s"
+
+    // Dynamic Display Refresh Rate Sync (updated live via DisplayManager.DisplayListener)
+    @Volatile
+    private var currentDisplayRefreshHz: Int = 60
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) refreshActiveDisplayHz()
+        }
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) refreshActiveDisplayHz()
+        }
+    }
+
+    // Optional Shizuku Pro Mode (True Per-Game GPU FPS)
+    private val shizukuFpsProvider = ShizukuFpsProvider()
+    private var shizukuPollJob: Job? = null
+    @Volatile
+    private var latestShizukuSample: ShizukuFpsSample? = null
+    @Volatile
+    private var latestShizukuSampleElapsedMs: Long = 0L
+
+    private class ActiveGameSession(
+        val packageName: String,
+        val appLabel: String,
+        val startTimeMs: Long,
+        val startElapsedMs: Long,
+        val fpsSamples: MutableList<Int> = mutableListOf(),
+        var lastSampleElapsedMs: Long = 0L,
+        var sumFps: Long = 0L,
+        var sampleCount: Int = 0,
+        var minFps: Int = Int.MAX_VALUE,
+        var maxFps: Int = 0,
+        var peakTempC: Float = 0f,
+    )
 
     private val applyStylingRunnable = Runnable {
         hudSidebarController?.updateHandleAppearance(
@@ -132,32 +181,70 @@ class FloatingFpsService : Service() {
         hudSidebarController?.syncControlState(buildHudControlState())
     }
 
-    // Real 1-second sliding-window Choreographer frame timing (zero fake/random numbers)
-    private val frameTimestamps = ArrayDeque<Long>()
+    // High-Precision Nanosecond Frame-Interval, 1% Low FPS & Jank/Stutter Engine
+    private data class FrameDeltaSample(val timestampNs: Long, val deltaNs: Long)
+
+    private val windowFrameDeltas = ArrayDeque<FrameDeltaSample>()
+    private val rollingFrameDeltasNs = ArrayDeque<Long>(ROLLING_FRAME_BUFFER_SIZE)
+    private var lastFrameTimeNs: Long = 0L
     private var lastUiUpdateNs: Long = 0L
     private var latestFps: Int = 0
     private var latestFrameMs: Float = 0f
+    private var latestOnePercentLowFps: Int = 0
+    private var latestJankCount: Int = 0
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!isChoreographerActive) return
 
-            frameTimestamps.addLast(frameTimeNanos)
-            val cutoffNs = frameTimeNanos - FPS_WINDOW_NS
-            while (frameTimestamps.isNotEmpty() && frameTimestamps.first() < cutoffNs) {
-                frameTimestamps.removeFirst()
+            if (lastFrameTimeNs > 0L) {
+                val frameDeltaNs = (frameTimeNanos - lastFrameTimeNs).coerceAtLeast(1L)
+                if (frameDeltaNs <= MAX_VALID_FRAME_DELTA_NS) {
+                    windowFrameDeltas.addLast(FrameDeltaSample(frameTimeNanos, frameDeltaNs))
+                    if (rollingFrameDeltasNs.size >= ROLLING_FRAME_BUFFER_SIZE) {
+                        rollingFrameDeltasNs.removeFirst()
+                    }
+                    rollingFrameDeltasNs.addLast(frameDeltaNs)
+                }
+            }
+            lastFrameTimeNs = frameTimeNanos
+
+            // Keep a tight 400ms sliding window of recent frame deltas for immediate stall detection
+            val windowSpanNs = computeResponsiveUpdateIntervalMs() * 1_000_000L
+            val windowCutoffNs = frameTimeNanos - windowSpanNs
+            while (windowFrameDeltas.isNotEmpty() && windowFrameDeltas.first().timestampNs < windowCutoffNs) {
+                windowFrameDeltas.removeFirst()
             }
 
-            val uiUpdateIntervalNs = telemetryRefreshIntervalMs.coerceIn(500L, 2_000L) * 1_000_000L
-            if (lastUiUpdateNs == 0L || (frameTimeNanos - lastUiUpdateNs) >= uiUpdateIntervalNs) {
-                val refreshHz = getRealRefreshRateHz()
-                latestFps = frameTimestamps.size.coerceIn(0, refreshHz)
-                latestFrameMs = if (frameTimestamps.size >= 2) {
-                    val spanNs = (frameTimestamps.last() - frameTimestamps.first()).coerceAtLeast(1L)
-                    (spanNs.toDouble() / (frameTimestamps.size - 1) / 1_000_000.0).toFloat()
+            if (lastUiUpdateNs == 0L || (frameTimeNanos - lastUiUpdateNs) >= windowSpanNs) {
+                val refreshHz = currentDisplayRefreshHz.coerceAtLeast(30)
+                if (windowFrameDeltas.isNotEmpty()) {
+                    var sumDeltaNs = 0L
+                    var maxWindowDeltaNs = 0L
+                    for (sample in windowFrameDeltas) {
+                        sumDeltaNs += sample.deltaNs
+                        if (sample.deltaNs > maxWindowDeltaNs) {
+                            maxWindowDeltaNs = sample.deltaNs
+                        }
+                    }
+                    val avgDeltaNs = (sumDeltaNs.toDouble() / windowFrameDeltas.size.toDouble()).coerceAtLeast(1.0)
+                    val expectedBudgetNs = ONE_SECOND_NS.toDouble() / refreshHz.toDouble()
+                    // Reflect severe single-frame stalls immediately rather than smoothing them away
+                    val effectiveDeltaNs = if (maxWindowDeltaNs.toDouble() > expectedBudgetNs * 2.5) {
+                        (avgDeltaNs * 0.55) + (maxWindowDeltaNs.toDouble() * 0.45)
+                    } else {
+                        avgDeltaNs
+                    }
+                    latestFps = (ONE_SECOND_NS.toDouble() / effectiveDeltaNs)
+                        .roundToInt()
+                        .coerceIn(0, refreshHz)
+                    latestFrameMs = (effectiveDeltaNs / 1_000_000.0).toFloat().coerceIn(0f, 999.9f)
                 } else {
-                    0f
+                    latestFps = 0
+                    latestFrameMs = 0f
                 }
+
+                computeRollingStutterStats(refreshHz)
                 lastUiUpdateNs = frameTimeNanos
                 updateOverlayMetrics(refreshHz)
             }
@@ -166,11 +253,46 @@ class FloatingFpsService : Service() {
         }
     }
 
+    private fun computeResponsiveUpdateIntervalMs(): Long = when (telemetryRefreshIntervalMs) {
+        500L -> RESPONSIVE_HUD_UPDATE_MS // 400ms sweet spot (300ms-500ms) for micro-stutter visibility
+        1_000L -> 1_000L
+        2_000L -> 2_000L
+        else -> RESPONSIVE_HUD_UPDATE_MS
+    }
+
+    private fun computeRollingStutterStats(refreshHz: Int) {
+        if (rollingFrameDeltasNs.isEmpty()) {
+            latestOnePercentLowFps = 0
+            latestJankCount = 0
+            return
+        }
+        val expectedBudgetNs = ONE_SECOND_NS.toDouble() / refreshHz.coerceAtLeast(30).toDouble()
+        val jankThresholdNs = expectedBudgetNs * 1.5
+
+        var jank = 0
+        for (delta in rollingFrameDeltasNs) {
+            if (delta.toDouble() > jankThresholdNs) jank++
+        }
+        latestJankCount = jank
+
+        val sortedDesc = rollingFrameDeltasNs.sortedDescending()
+        val slowestSliceCount = max(1, ceil(sortedDesc.size * 0.01).toInt())
+        var sumSlowestNs = 0L
+        for (i in 0 until slowestSliceCount) {
+            sumSlowestNs += sortedDesc[i]
+        }
+        val avgSlowestNs = (sumSlowestNs.toDouble() / slowestSliceCount.toDouble()).coerceAtLeast(1.0)
+        val rawOnePercentLow = (ONE_SECOND_NS.toDouble() / avgSlowestNs).roundToInt()
+        latestOnePercentLowFps = rawOnePercentLow.coerceIn(0, refreshHz)
+    }
+
     private fun hasAnyOverlayEnabled(): Boolean =
         alwaysShowNormalUse || autoSelectedGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly
 
     private fun needsUsagePolling(): Boolean =
-        autoSelectedGamesOnly || sidebarAutoGamesOnly
+        autoSelectedGamesOnly ||
+            sidebarAutoGamesOnly ||
+            (autoGamePackages.isNotEmpty() && HardwareTelemetry.hasUsageStatsPermission(this))
 
     private fun isFpsPillCurrentlyVisible(): Boolean =
         alwaysShowNormalUse || (autoSelectedGamesOnly && activeSelectedGamePkg != null)
@@ -523,6 +645,15 @@ class FloatingFpsService : Service() {
             }
             showLiveNetSpeed = nextNet
         }
+        if (intent.hasExtra(EXTRA_SHIZUKU_PRO_MODE)) {
+            val nextShizuku = intent.getBooleanExtra(EXTRA_SHIZUKU_PRO_MODE, shizukuProMode)
+            if (nextShizuku != shizukuProMode) {
+                shizukuProMode = nextShizuku
+                if (!nextShizuku) {
+                    stopShizukuPolling()
+                }
+            }
+        }
         if (intent.hasExtra(EXTRA_SMART_CHARGE_ENABLED)) {
             smartChargeAlarmEnabled = intent.getBooleanExtra(EXTRA_SMART_CHARGE_ENABLED, smartChargeAlarmEnabled)
         }
@@ -537,7 +668,7 @@ class FloatingFpsService : Service() {
         intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
             autoGamePackages = list.toSet()
             if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
-                activeSelectedGamePkg = null
+                updateActiveSelectedGame(null)
             }
         }
     }
@@ -556,6 +687,8 @@ class FloatingFpsService : Service() {
     }
 
     override fun onDestroy() {
+        finishActiveGameSession()
+        stopShizukuPolling()
         reloadJob?.cancel()
         serviceScope.cancel()
         stopFrameTracking()
@@ -639,11 +772,15 @@ class FloatingFpsService : Service() {
             resetTrafficCounters()
         }
         showLiveNetSpeed = state.showLiveNetSpeed
+        if (shizukuProMode && !state.shizukuProMode) {
+            stopShizukuPolling()
+        }
+        shizukuProMode = state.shizukuProMode
         smartChargeAlarmEnabled = state.smartChargeAlarmEnabled
         smartChargeTargetPercent = state.smartChargeTargetPercent
         autoGamePackages = state.autoFpsGamePackages
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
-            activeSelectedGamePkg = null
+            updateActiveSelectedGame(null)
         }
     }
 
@@ -777,6 +914,16 @@ class FloatingFpsService : Service() {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+
+        val sessionChannel = NotificationChannel(
+            SESSION_CHANNEL_ID,
+            getString(R.string.game_session_channel_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = getString(R.string.game_session_channel_desc)
+            setShowBadge(true)
+        }
+        manager.createNotificationChannel(sessionChannel)
     }
 
     private fun buildNotification(): Notification {
@@ -1222,17 +1369,276 @@ class FloatingFpsService : Service() {
 
         hudSidebarController?.setVisible(showEdgeHandle)
 
-        val needsLiveMetrics = showFpsPill || (showEdgeHandle && hudSidebarController?.isPanelOpen == true)
+        val needsLiveMetrics = showFpsPill ||
+            (showEdgeHandle && hudSidebarController?.isPanelOpen == true) ||
+            activeGameSession != null
         if (needsLiveMetrics) {
             startFrameTracking()
+            syncShizukuPollingState()
         } else {
+            stopShizukuPolling()
             stopFrameTracking()
+        }
+    }
+
+    private fun updateActiveSelectedGame(nextPkg: String?) {
+        if (nextPkg == activeSelectedGamePkg) return
+        if (activeSelectedGamePkg != null) {
+            finishActiveGameSession()
+        }
+        activeSelectedGamePkg = nextPkg
+        latestShizukuSample = null
+        latestShizukuSampleElapsedMs = 0L
+        shizukuFpsProvider.resetSessionCache()
+        if (nextPkg != null) {
+            startGameSession(nextPkg)
+        }
+        syncShizukuPollingState()
+    }
+
+    private fun syncShizukuPollingState() {
+        val pkg = activeSelectedGamePkg
+        val shouldPoll = shizukuProMode && pkg != null && isChoreographerActive
+        if (!shouldPoll) {
+            stopShizukuPolling()
+            return
+        }
+        if (shizukuPollJob?.isActive == true) return
+
+        shizukuPollJob = serviceScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val targetPkg = activeSelectedGamePkg
+                if (!shizukuProMode || targetPkg == null) break
+
+                val sample = try {
+                    if (ShizukuFpsProvider.isAuthorized()) {
+                        shizukuFpsProvider.sampleGameGpuFps(
+                            packageName = targetPkg,
+                            maxRefreshHz = currentDisplayRefreshHz,
+                        )
+                    } else {
+                        null
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+
+                if (sample != null) {
+                    latestShizukuSample = sample
+                    latestShizukuSampleElapsedMs = SystemClock.elapsedRealtime()
+                    withContext(Dispatchers.Main.immediate) {
+                        if (isChoreographerActive) {
+                            updateOverlayMetrics(currentDisplayRefreshHz)
+                        }
+                    }
+                } else {
+                    val stale = latestShizukuSample != null &&
+                        (SystemClock.elapsedRealtime() - latestShizukuSampleElapsedMs) > SHIZUKU_STALE_TIMEOUT_MS
+                    if (stale) {
+                        latestShizukuSample = null
+                    }
+                }
+                delay(SHIZUKU_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopShizukuPolling() {
+        shizukuPollJob?.cancel()
+        shizukuPollJob = null
+        latestShizukuSample = null
+        latestShizukuSampleElapsedMs = 0L
+        shizukuFpsProvider.resetSessionCache()
+    }
+
+    private fun startGameSession(packageName: String) {
+        val nowWallMs = System.currentTimeMillis()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        activeGameSession = ActiveGameSession(
+            packageName = packageName,
+            appLabel = resolveAppLabel(packageName),
+            startTimeMs = nowWallMs,
+            startElapsedMs = nowElapsedMs,
+            peakTempC = getRealBatteryTempC().coerceAtLeast(0f),
+        )
+    }
+
+    private fun recordSessionSampleIfActive(fps: Int, tempC: Float, hasValidSample: Boolean) {
+        val session = activeGameSession ?: return
+        if (tempC > session.peakTempC) {
+            session.peakTempC = tempC
+        }
+        if (!hasValidSample || fps <= 0) return
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (session.lastSampleElapsedMs != 0L &&
+            (nowElapsed - session.lastSampleElapsedMs) < SESSION_SAMPLE_INTERVAL_MS
+        ) {
+            return
+        }
+
+        session.lastSampleElapsedMs = nowElapsed
+        session.fpsSamples.add(fps)
+        if (session.fpsSamples.size > MAX_RAW_SESSION_SAMPLES) {
+            val compacted = downsampleSessionSamples(session.fpsSamples, MAX_RAW_SESSION_SAMPLES / 2)
+            session.fpsSamples.clear()
+            session.fpsSamples.addAll(compacted)
+        }
+        session.sumFps += fps.toLong()
+        session.sampleCount += 1
+        if (fps < session.minFps) session.minFps = fps
+        if (fps > session.maxFps) session.maxFps = fps
+    }
+
+    private fun finishActiveGameSession() {
+        val session = activeGameSession ?: return
+        activeGameSession = null
+
+        val durationSec = ((SystemClock.elapsedRealtime() - session.startElapsedMs) / 1_000L).toInt()
+        if (durationSec < MIN_SESSION_DURATION_SEC) return
+
+        val avgFps: Int
+        val minFps: Int
+        val maxFps: Int
+        val samples: List<Int>
+        if (session.sampleCount > 0) {
+            avgFps = (session.sumFps.toDouble() / session.sampleCount.toDouble()).roundToInt().coerceAtLeast(0)
+            minFps = if (session.minFps == Int.MAX_VALUE) avgFps else session.minFps
+            maxFps = session.maxFps.coerceAtLeast(avgFps)
+            samples = downsampleSessionSamples(
+                session.fpsSamples,
+                HyperShieldSettingsState.MAX_SESSION_GRAPH_POINTS,
+            )
+        } else {
+            val fallback = latestFps.coerceAtLeast(0)
+            avgFps = fallback
+            minFps = fallback
+            maxFps = fallback
+            samples = if (fallback > 0) listOf(fallback) else emptyList()
+        }
+
+        val rawPeak = if (session.peakTempC > 0f) session.peakTempC else getRealBatteryTempC()
+        val peakTempC = ((rawPeak * 10f).roundToInt() / 10f).coerceAtLeast(0f)
+
+        val record = GameSessionRecord(
+            id = "${session.startTimeMs}_${session.packageName}",
+            packageName = session.packageName,
+            appLabel = session.appLabel,
+            startTimeMs = session.startTimeMs,
+            durationSec = durationSec,
+            avgFps = avgFps,
+            minFps = minFps,
+            maxFps = maxFps,
+            peakTempC = peakTempC,
+            fpsSamples = samples,
+        )
+
+        sessionSaveScope.launch {
+            try {
+                preferences.saveGameSession(record)
+            } catch (_: Exception) {
+                // Ignore transient DataStore write errors
+            }
+        }
+        postGameSessionSummaryNotification(record)
+    }
+
+    private fun downsampleSessionSamples(samples: List<Int>, maxPoints: Int): List<Int> {
+        if (samples.size <= maxPoints) return samples.toList()
+        val result = ArrayList<Int>(maxPoints)
+        val step = samples.size.toDouble() / maxPoints.toDouble()
+        for (i in 0 until maxPoints) {
+            val start = (i * step).toInt().coerceIn(0, samples.lastIndex)
+            val end = ((i + 1) * step).toInt().coerceIn(start + 1, samples.size)
+            var sum = 0L
+            for (j in start until end) {
+                sum += samples[j]
+            }
+            result.add((sum.toDouble() / (end - start).toDouble()).roundToInt())
+        }
+        return result
+    }
+
+    private fun resolveAppLabel(packageName: String): String {
+        return try {
+            val appInfo = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(appInfo)
+                ?.toString()
+                ?.takeIf { it.isNotBlank() }
+                ?: packageName.substringAfterLast('.')
+        } catch (_: Exception) {
+            packageName.substringAfterLast('.')
+        }
+    }
+
+    private fun formatSessionDuration(durationSec: Int): String {
+        val safeSec = durationSec.coerceAtLeast(0)
+        val hours = safeSec / 3600
+        val minutes = (safeSec % 3600) / 60
+        val seconds = safeSec % 60
+        return when {
+            hours > 0 -> "${hours}h ${minutes}m"
+            minutes > 0 -> "${minutes}m ${seconds}s"
+            else -> "${seconds}s"
+        }
+    }
+
+    private fun hasPostNotificationsPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.areNotificationsEnabled() ?: true
+        }
+    }
+
+    private fun postGameSessionSummaryNotification(record: GameSessionRecord) {
+        if (!hasPostNotificationsPermission()) return
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val openPending = PendingIntent.getActivity(
+                this,
+                109,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val durationText = formatSessionDuration(record.durationSec)
+            val summaryLine =
+                "Game Session Summary: ${record.appLabel} • $durationText • Avg ${record.avgFps} FPS • Peak ${"%.1f".format(record.peakTempC)}°C"
+
+            val notification = NotificationCompat.Builder(this, SESSION_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_shield)
+                .setContentTitle("Game Session Summary: ${record.appLabel}")
+                .setContentText("$durationText • Avg ${record.avgFps} FPS • Peak ${"%.1f".format(record.peakTempC)}°C")
+                .setStyle(NotificationCompat.BigTextStyle().bigText(summaryLine))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setContentIntent(openPending)
+                .build()
+
+            nm.notify(SESSION_SUMMARY_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Notification permission revoked at runtime
+        } catch (_: Exception) {
+            // Safe fallback
         }
     }
 
     private fun pollSelectedGameLifecycle() {
         if (!HardwareTelemetry.hasUsageStatsPermission(this)) {
-            activeSelectedGamePkg = null
+            updateActiveSelectedGame(null)
             return
         }
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
@@ -1269,9 +1675,9 @@ class FloatingFpsService : Service() {
             }
 
             if (isResumed && pkg in autoGamePackages) {
-                activeSelectedGamePkg = pkg
+                updateActiveSelectedGame(pkg)
             } else if (isStopped && pkg == activeSelectedGamePkg) {
-                activeSelectedGamePkg = null
+                updateActiveSelectedGame(null)
             }
         }
     }
@@ -1279,22 +1685,87 @@ class FloatingFpsService : Service() {
     private fun startFrameTracking() {
         if (isChoreographerActive) return
         isChoreographerActive = true
-        frameTimestamps.clear()
+        windowFrameDeltas.clear()
+        rollingFrameDeltasNs.clear()
+        lastFrameTimeNs = 0L
         lastUiUpdateNs = 0L
         latestFps = 0
         latestFrameMs = 0f
+        latestOnePercentLowFps = 0
+        latestJankCount = 0
+        registerDisplayRefreshListener()
         choreographer.postFrameCallback(frameCallback)
     }
 
     private fun stopFrameTracking() {
+        unregisterDisplayRefreshListener()
         if (!isChoreographerActive) return
         isChoreographerActive = false
         choreographer.removeFrameCallback(frameCallback)
-        frameTimestamps.clear()
+        windowFrameDeltas.clear()
+        rollingFrameDeltasNs.clear()
+        lastFrameTimeNs = 0L
     }
 
-    private fun updateOverlayMetrics(refreshHz: Int = getRealRefreshRateHz()) {
-        val clampedFps = latestFps.coerceIn(0, refreshHz)
+    private fun registerDisplayRefreshListener() {
+        refreshActiveDisplayHz()
+        if (isDisplayListenerRegistered) return
+        try {
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+            dm.registerDisplayListener(displayListener, mainHandler)
+            isDisplayListenerRegistered = true
+        } catch (_: Exception) {
+            isDisplayListenerRegistered = false
+        }
+    }
+
+    private fun unregisterDisplayRefreshListener() {
+        if (!isDisplayListenerRegistered) return
+        try {
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            dm?.unregisterDisplayListener(displayListener)
+        } catch (_: Exception) {
+            // Already unregistered
+        } finally {
+            isDisplayListenerRegistered = false
+        }
+    }
+
+    private fun refreshActiveDisplayHz(): Int {
+        val hz = getRealRefreshRateHz()
+        currentDisplayRefreshHz = hz
+        return hz
+    }
+
+    private fun isShizukuSampleFresh(): Boolean {
+        if (!shizukuProMode || activeSelectedGamePkg == null) return false
+        val sample = latestShizukuSample ?: return false
+        val ageMs = SystemClock.elapsedRealtime() - latestShizukuSampleElapsedMs
+        return sample.fps >= 0 && ageMs <= SHIZUKU_STALE_TIMEOUT_MS
+    }
+
+    private fun resolveRefreshRelativeFpsColor(fps: Int, refreshHz: Int): Int {
+        val safeRefresh = refreshHz.coerceAtLeast(30).toFloat()
+        val ratio = fps.toFloat() / safeRefresh
+        return when {
+            fps < 30 || ratio < 0.50f -> COLOR_RED
+            ratio < 0.85f -> COLOR_AMBER
+            else -> COLOR_EMERALD
+        }
+    }
+
+    private fun updateOverlayMetrics(refreshHz: Int = currentDisplayRefreshHz.coerceAtLeast(30)) {
+        val activeHz = refreshHz.coerceAtLeast(30)
+        val shizukuSample = if (isShizukuSampleFresh()) latestShizukuSample else null
+        val usingShizukuGpu = shizukuSample != null
+
+        val clampedFps = (shizukuSample?.fps ?: latestFps).coerceIn(0, activeHz)
+        val displayFrameMs = shizukuSample?.frameTimeMs ?: latestFrameMs
+        val displayOnePercentLow = (shizukuSample?.onePercentLowFps ?: latestOnePercentLowFps)
+            .coerceIn(0, clampedFps.coerceAtLeast(0))
+        val displayJankCount = shizukuSample?.jankCount ?: latestJankCount
+        val hasValidSample = usingShizukuGpu || (isChoreographerActive && rollingFrameDeltasNs.isNotEmpty())
+
         val tempC = if (smartChargeAlarmEnabled) {
             val battery = HardwareTelemetry.getBatteryTelemetry(this)
             SmartChargingMonitor.evaluate(
@@ -1307,6 +1778,8 @@ class FloatingFpsService : Service() {
         } else {
             getRealBatteryTempC()
         }
+
+        recordSessionSampleIfActive(clampedFps, tempC, hasValidSample)
 
         val thermalTriggered = thermalAlertEnabled && tempC >= thermalAlertThresholdC.toFloat()
         if (thermalTriggered != isThermalAlertActive) {
@@ -1331,42 +1804,55 @@ class FloatingFpsService : Service() {
         }
 
         val fpsNum = fpsNumberView
+        val fpsUnit = fpsUnitView
         val frameMs = frameTimeView
         val tempTv = tempView
         val footerL = footerLeftView
         val footerR = footerRightView
 
-        if (fpsNum != null && frameMs != null && tempTv != null && footerL != null && footerR != null) {
-            val fpsColor = when {
-                clampedFps >= 55 -> COLOR_EMERALD
-                clampedFps >= 35 -> COLOR_AMBER
-                else -> COLOR_RED
-            }
+        if (fpsNum != null && fpsUnit != null && frameMs != null && tempTv != null && footerL != null && footerR != null) {
+            val fpsColor = resolveRefreshRelativeFpsColor(clampedFps, activeHz)
+            val sourceTag = if (usingShizukuGpu) "GPU" else "Display"
 
             fpsNum.text = clampedFps.toString()
             fpsNum.setTextColor(fpsColor)
 
-            frameMs.text = "%.1f ms".format(latestFrameMs)
+            fpsUnit.text = if (activePreset == FpsOverlayPreset.MINI) {
+                if (usingShizukuGpu) " GPU" else " FPS"
+            } else {
+                " FPS"
+            }
+            fpsUnit.setTextColor(if (usingShizukuGpu) COLOR_FRAME_CYAN else COLOR_TEXT_MUTED)
+
+            frameMs.text = if (activePreset == FpsOverlayPreset.MINI) {
+                "%.1fms • 1%% %d".format(displayFrameMs, displayOnePercentLow)
+            } else {
+                "%.1f ms".format(displayFrameMs)
+            }
             tempTv.text = "%.1f°C".format(tempC)
             tempTv.setTextColor(if (thermalTriggered) COLOR_RED else COLOR_TEMP_GOLD)
 
-            footerL.text = "Display • ${refreshHz}Hz"
+            footerL.text = "$sourceTag • ${activeHz}Hz • 1% $displayOnePercentLow"
             if (showLiveNetSpeed) {
                 footerR.visibility = View.VISIBLE
                 footerR.text = latestNetSpeedText
             } else if (activePreset == FpsOverlayPreset.LARGE) {
                 footerR.visibility = View.VISIBLE
-                footerR.text = "RAM %.1fGB".format(getRealFreeRamGb())
+                footerR.text = if (displayJankCount > 0) {
+                    "Jank $displayJankCount"
+                } else {
+                    "RAM %.1fGB".format(getRealFreeRamGb())
+                }
             } else {
                 footerR.visibility = View.GONE
             }
 
-            if (isChoreographerActive && frameTimestamps.isNotEmpty() && overlayRoot?.visibility == View.VISIBLE) {
-                sparklineView?.pushSample(clampedFps, refreshHz)
+            if (hasValidSample && overlayRoot?.visibility == View.VISIBLE) {
+                sparklineView?.pushSample(clampedFps, activeHz)
             }
         }
 
-        hudSidebarController?.updateLiveMetrics(clampedFps, refreshHz, tempC, latestNetSpeedText)
+        hudSidebarController?.updateLiveMetrics(clampedFps, activeHz, tempC, latestNetSpeedText)
     }
 
     private fun resetTrafficCounters() {
@@ -1433,11 +1919,11 @@ class FloatingFpsService : Service() {
 
     private fun getRealRefreshRateHz(): Int {
         return try {
-            (getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
+            val display = (getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
                 ?.getDisplay(Display.DEFAULT_DISPLAY)
-                ?.refreshRate
-                ?.roundToInt()
-                ?.coerceAtLeast(30) ?: 60
+            val modeHz = display?.mode?.refreshRate
+            val rawHz = if (modeHz != null && modeHz >= 24f) modeHz else display?.refreshRate
+            rawHz?.roundToInt()?.coerceAtLeast(30) ?: 60
         } catch (_: Exception) {
             60
         }
@@ -1469,8 +1955,18 @@ class FloatingFpsService : Service() {
     companion object {
         private const val CHANNEL_ID = "hypershield_fps_hud_channel"
         private const val NOTIFICATION_ID = 1042
+        private const val SESSION_CHANNEL_ID = "hypershield_game_session_channel"
+        private const val SESSION_SUMMARY_NOTIFICATION_ID = 2050
+        private const val SESSION_SAMPLE_INTERVAL_MS = 2_000L
+        private const val MIN_SESSION_DURATION_SEC = 15
+        private const val MAX_RAW_SESSION_SAMPLES = 1_200
         private const val USAGE_POLL_INTERVAL_MS = 1_000L
-        private const val FPS_WINDOW_NS = 1_000_000_000L
+        private const val ONE_SECOND_NS = 1_000_000_000L
+        private const val MAX_VALID_FRAME_DELTA_NS = 2_000_000_000L
+        private const val ROLLING_FRAME_BUFFER_SIZE = 100
+        private const val RESPONSIVE_HUD_UPDATE_MS = 400L
+        private const val SHIZUKU_POLL_INTERVAL_MS = 1_000L
+        private const val SHIZUKU_STALE_TIMEOUT_MS = 3_000L
         private const val THERMAL_VIBRATION_COOLDOWN_MS = 60_000L
 
         const val ACTION_UPDATE = "com.rahuldebnath.hypershield.fps.ACTION_UPDATE"
@@ -1493,6 +1989,7 @@ class FloatingFpsService : Service() {
         const val EXTRA_THERMAL_ALERT_ENABLED = "extra_thermal_alert_enabled"
         const val EXTRA_THERMAL_THRESHOLD_C = "extra_thermal_threshold_c"
         const val EXTRA_SHOW_LIVE_NET_SPEED = "extra_show_live_net_speed"
+        const val EXTRA_SHIZUKU_PRO_MODE = "extra_shizuku_pro_mode"
         const val EXTRA_SMART_CHARGE_ENABLED = "extra_smart_charge_enabled"
         const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
@@ -1548,6 +2045,7 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_THERMAL_ALERT_ENABLED, state.thermalAlertEnabled)
                 putExtra(EXTRA_THERMAL_THRESHOLD_C, state.thermalAlertThresholdC)
                 putExtra(EXTRA_SHOW_LIVE_NET_SPEED, state.showLiveNetSpeed)
+                putExtra(EXTRA_SHIZUKU_PRO_MODE, state.shizukuProMode)
                 putExtra(EXTRA_SMART_CHARGE_ENABLED, state.smartChargeAlarmEnabled)
                 putExtra(EXTRA_SMART_CHARGE_TARGET, state.smartChargeTargetPercent)
                 putStringArrayListExtra(

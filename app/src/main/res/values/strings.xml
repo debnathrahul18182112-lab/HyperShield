@@ -18,4 +18,6 @@
     <string name="smart_charge_channel_name">Smart Charging Alarm</string>
     <string name="smart_charge_channel_desc">Alerts when your battery reaches your target charge level</string>
     <string name="smart_charge_notification_text">Target charge reached — unplug to protect battery health</string>
+    <string name="game_session_channel_name">Game Session Summaries</string>
+    <string name="game_session_channel_desc">Posts post-game FPS and thermal summaries after finishing a selected game</string>
 </resources>

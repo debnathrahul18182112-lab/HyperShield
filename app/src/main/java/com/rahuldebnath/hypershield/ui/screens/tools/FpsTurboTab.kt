@@ -133,6 +133,8 @@ fun FpsTurboTab(
     onToggleThermalAlert: (Boolean) -> Unit,
     onSelectThermalThresholdC: (Int) -> Unit,
     onToggleLiveNetSpeed: (Boolean) -> Unit,
+    onToggleShizukuProMode: (Boolean) -> Unit,
+    onClearGameSessions: () -> Unit,
     onAddGame: (String) -> Unit,
     onRemoveGame: (String) -> Unit,
     onToggleAutoFpsGame: (String, Boolean) -> Unit,
@@ -506,13 +508,15 @@ fun FpsTurboTab(
                                 },
                             ) {
                                 val previewNetSuffix = if (settings.showLiveNetSpeed) " • ↓ 124 KB/s" else ""
+                                val previewEngineTag = if (settings.shizukuProMode) "GPU" else "Display"
+                                val previewOnePercentLow = (deviceInfo.refreshRateHz * 0.92f).roundToInt()
                                 when (settings.fpsOverlayPreset) {
                                     FpsOverlayPreset.MINI -> {
                                         Text(
-                                            text = "${deviceInfo.refreshRateHz} FPS/Hz • 34.2°C$previewNetSuffix",
+                                            text = "${deviceInfo.refreshRateHz} $previewEngineTag • 1% $previewOnePercentLow • 34.2°C",
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = (13f * sliderScale).sp,
+                                                fontSize = (12.5f * sliderScale).sp,
                                             ),
                                             color = HyperEmerald,
                                             maxLines = 1,
@@ -521,20 +525,20 @@ fun FpsTurboTab(
                                     }
                                     FpsOverlayPreset.MEDIUM -> {
                                         Text(
-                                            text = "Display: ${deviceInfo.refreshRateHz} FPS / ${deviceInfo.refreshRateHz}Hz",
+                                            text = "${deviceInfo.refreshRateHz} FPS • 8.3 ms • 34.2°C",
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = (14f * sliderScale).sp,
+                                                fontSize = (13.5f * sliderScale).sp,
                                             ),
                                             color = HyperEmerald,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "8.3 ms • 34.2°C$previewNetSuffix",
+                                            text = "$previewEngineTag • ${deviceInfo.refreshRateHz}Hz • 1% $previewOnePercentLow$previewNetSuffix",
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = (11f * sliderScale).sp,
+                                                fontSize = (10.5f * sliderScale).sp,
                                             ),
                                             color = TextSecondary,
                                             maxLines = 1,
@@ -543,7 +547,7 @@ fun FpsTurboTab(
                                     }
                                     FpsOverlayPreset.LARGE -> {
                                         Text(
-                                            text = "Display FPS: ${deviceInfo.refreshRateHz} / ${deviceInfo.refreshRateHz}Hz",
+                                            text = "${deviceInfo.refreshRateHz} FPS • 8.3 ms • 34.2°C",
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontFamily = JetBrainsMonoFontFamily,
                                                 fontSize = (14.5f * sliderScale).sp,
@@ -553,10 +557,10 @@ fun FpsTurboTab(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "Frame: 8.3 ms • Temp: 34.2°C",
+                                            text = "$previewEngineTag • ${deviceInfo.refreshRateHz}Hz • 1% Low $previewOnePercentLow",
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = (11f * sliderScale).sp,
+                                                fontSize = (10.5f * sliderScale).sp,
                                             ),
                                             color = TextSecondary,
                                             maxLines = 1,
@@ -895,6 +899,14 @@ fun FpsTurboTab(
                     }
                 }
             }
+        }
+
+        // 1B. FPS Engine Mode Card (Zero-Root Standard vs Optional Shizuku Pro True GPU FPS)
+        item {
+            FpsEngineModeCard(
+                shizukuProMode = settings.shizukuProMode,
+                onToggleShizukuProMode = onToggleShizukuProMode,
+            )
         }
 
         // 2. Sidebar Dual Display Modes + Handle Sliders Card (matching reference design)
@@ -1263,6 +1275,14 @@ fun FpsTurboTab(
                     }
                 }
             }
+        }
+
+        // 3B. Game Session Profiler Card (Saved FPS & Thermal Graphs)
+        item {
+            GameSessionProfilerCard(
+                sessions = settings.gameSessions,
+                onClearSessions = onClearGameSessions,
+            )
         }
 
         // 4. Required Permissions & Play-Protect-Safe Background Survival Card

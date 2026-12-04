@@ -108,10 +108,12 @@ class FpsSparklineView(context: Context) : View(context) {
         if (samples.isEmpty()) return
 
         val latestFps = samples.last()
+        val safeRefresh = maxFpsScale.coerceAtLeast(30).toFloat()
+        val fpsRatio = latestFps.toFloat() / safeRefresh
         val strokeColor = when {
-            latestFps >= 55 -> COLOR_EMERALD
-            latestFps >= 35 -> COLOR_AMBER
-            else -> COLOR_RED
+            latestFps < 30 || fpsRatio < 0.50f -> COLOR_RED
+            fpsRatio < 0.85f -> COLOR_AMBER
+            else -> COLOR_EMERALD
         }
         linePaint.color = strokeColor
         glowPaint.color = Color.argb(

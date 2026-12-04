@@ -27,3 +27,7 @@
 }
 -dontwarn kotlinx.coroutines.flow.**
 -dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
+
+# Shizuku IPC rules
+-keep class rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**

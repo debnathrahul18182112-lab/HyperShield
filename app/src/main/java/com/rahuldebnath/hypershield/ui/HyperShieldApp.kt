@@ -460,6 +460,8 @@ fun HyperShieldApp(
                     onToggleThermalAlert = { viewModel.setThermalAlertEnabled(it) },
                     onSelectThermalThresholdC = { viewModel.setThermalAlertThresholdC(it) },
                     onToggleLiveNetSpeed = { viewModel.setShowLiveNetSpeed(it) },
+                    onToggleShizukuProMode = { viewModel.setShizukuProMode(it) },
+                    onClearGameSessions = { viewModel.clearGameSessions() },
                     onAddGame = { viewModel.addSelectedGame(it) },
                     onRemoveGame = { viewModel.removeSelectedGame(it) },
                     onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },

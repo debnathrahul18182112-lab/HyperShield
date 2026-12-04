@@ -16,8 +16,8 @@ android {
     applicationId = "com.rahuldebnath.hypershield"
     minSdk = 26
     targetSdk = 36
-    versionCode = 15
-    versionName = "1.1.2"
+    versionCode = 16
+    versionName = "1.1.3"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -130,6 +130,8 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation("dev.rikka.shizuku:api:13.1.5")
+  implementation("dev.rikka.shizuku:provider:13.1.5")
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

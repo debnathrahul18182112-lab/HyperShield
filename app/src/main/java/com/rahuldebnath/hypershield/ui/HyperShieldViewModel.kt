@@ -538,6 +538,22 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun setShizukuProMode(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setShizukuProMode(enabled)
+            val updated = settings.value.copy(shizukuProMode = enabled)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun clearGameSessions() {
+        viewModelScope.launch {
+            preferences.clearGameSessions()
+        }
+    }
+
     fun setSmartChargeAlarmEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setSmartChargeAlarmEnabled(enabled)

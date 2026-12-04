@@ -14,6 +14,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.hyperShieldDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "hypershield_prefs"
@@ -34,6 +36,19 @@ enum class FpsOverlayPreset(
     }
 }
 
+data class GameSessionRecord(
+    val id: String,
+    val packageName: String,
+    val appLabel: String,
+    val startTimeMs: Long,
+    val durationSec: Int,
+    val avgFps: Int,
+    val minFps: Int,
+    val maxFps: Int,
+    val peakTempC: Float,
+    val fpsSamples: List<Int>,
+)
+
 data class HyperShieldSettingsState(
     val fpsAlwaysShow: Boolean = false,
     val fpsAutoGamesOnly: Boolean = false,
@@ -52,12 +67,14 @@ data class HyperShieldSettingsState(
     val thermalAlertEnabled: Boolean = false,
     val thermalAlertThresholdC: Int = DEFAULT_THERMAL_THRESHOLD_C,
     val showLiveNetSpeed: Boolean = false,
+    val shizukuProMode: Boolean = false,
     val smartChargeAlarmEnabled: Boolean = false,
     val smartChargeTargetPercent: Int = DEFAULT_SMART_CHARGE_TARGET_PERCENT,
     val selectedGamePackages: Set<String> = emptySet(),
     val autoFpsGamePackages: Set<String> = emptySet(),
     val lastSecurityScore: Int = -1,
     val lastScanTimestamp: Long = 0L,
+    val gameSessions: List<GameSessionRecord> = emptyList(),
 ) {
     val hasAnyOverlayEnabled: Boolean
         get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly
@@ -97,6 +114,9 @@ data class HyperShieldSettingsState(
 
         const val DEFAULT_SMART_CHARGE_TARGET_PERCENT = 85
         val SMART_CHARGE_TARGET_OPTIONS = listOf(80, 85, 90, 95)
+
+        const val MAX_SAVED_GAME_SESSIONS = 15
+        const val MAX_SESSION_GRAPH_POINTS = 40
     }
 }
 
@@ -121,12 +141,14 @@ class HyperShieldPreferences(private val context: Context) {
         val THERMAL_ALERT_ENABLED = booleanPreferencesKey("thermal_alert_enabled")
         val THERMAL_ALERT_THRESHOLD_C = intPreferencesKey("thermal_alert_threshold_c")
         val SHOW_LIVE_NET_SPEED = booleanPreferencesKey("show_live_net_speed")
+        val SHIZUKU_PRO_MODE = booleanPreferencesKey("shizuku_pro_mode")
         val SMART_CHARGE_ALARM_ENABLED = booleanPreferencesKey("smart_charge_alarm_enabled")
         val SMART_CHARGE_TARGET_PERCENT = intPreferencesKey("smart_charge_target_percent")
         val SELECTED_GAME_PACKAGES = stringSetPreferencesKey("selected_game_packages")
         val AUTO_FPS_GAME_PACKAGES = stringSetPreferencesKey("auto_fps_game_packages")
         val LAST_SECURITY_SCORE = intPreferencesKey("last_security_score")
         val LAST_SCAN_TIMESTAMP = longPreferencesKey("last_scan_timestamp")
+        val GAME_SESSIONS_JSON = stringPreferencesKey("game_sessions_json")
     }
 
     val settingsFlow: Flow<HyperShieldSettingsState> = context.hyperShieldDataStore.data.map { prefs ->
@@ -211,6 +233,7 @@ class HyperShieldPreferences(private val context: Context) {
                 HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
             },
             showLiveNetSpeed = prefs[Keys.SHOW_LIVE_NET_SPEED] ?: false,
+            shizukuProMode = prefs[Keys.SHIZUKU_PRO_MODE] ?: false,
             smartChargeAlarmEnabled = prefs[Keys.SMART_CHARGE_ALARM_ENABLED] ?: false,
             smartChargeTargetPercent = if (storedChargeTarget in HyperShieldSettingsState.SMART_CHARGE_TARGET_OPTIONS) {
                 storedChargeTarget
@@ -221,6 +244,7 @@ class HyperShieldPreferences(private val context: Context) {
             autoFpsGamePackages = prefs[Keys.AUTO_FPS_GAME_PACKAGES] ?: emptySet(),
             lastSecurityScore = prefs[Keys.LAST_SECURITY_SCORE] ?: -1,
             lastScanTimestamp = prefs[Keys.LAST_SCAN_TIMESTAMP] ?: 0L,
+            gameSessions = parseGameSessionsJson(prefs[Keys.GAME_SESSIONS_JSON]),
         )
     }
 
@@ -349,6 +373,10 @@ class HyperShieldPreferences(private val context: Context) {
         context.hyperShieldDataStore.edit { it[Keys.SHOW_LIVE_NET_SPEED] = enabled }
     }
 
+    suspend fun setShizukuProMode(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.SHIZUKU_PRO_MODE] = enabled }
+    }
+
     suspend fun setSmartChargeAlarmEnabled(enabled: Boolean) {
         context.hyperShieldDataStore.edit { it[Keys.SMART_CHARGE_ALARM_ENABLED] = enabled }
     }
@@ -398,6 +426,92 @@ class HyperShieldPreferences(private val context: Context) {
         context.hyperShieldDataStore.edit {
             it[Keys.LAST_SECURITY_SCORE] = score
             it[Keys.LAST_SCAN_TIMESTAMP] = timestamp
+        }
+    }
+
+    suspend fun saveGameSession(record: GameSessionRecord) {
+        context.hyperShieldDataStore.edit { prefs ->
+            val existing = parseGameSessionsJson(prefs[Keys.GAME_SESSIONS_JSON])
+            val updated = buildList {
+                add(record)
+                existing.forEach { item ->
+                    if (item.id != record.id && size < HyperShieldSettingsState.MAX_SAVED_GAME_SESSIONS) {
+                        add(item)
+                    }
+                }
+            }
+            prefs[Keys.GAME_SESSIONS_JSON] = serializeGameSessionsJson(updated)
+        }
+    }
+
+    suspend fun clearGameSessions() {
+        context.hyperShieldDataStore.edit { prefs ->
+            prefs[Keys.GAME_SESSIONS_JSON] = "[]"
+        }
+    }
+
+    companion object {
+        private fun parseGameSessionsJson(raw: String?): List<GameSessionRecord> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val array = JSONArray(raw)
+                val list = ArrayList<GameSessionRecord>(array.length())
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("packageName", "").trim()
+                    if (pkg.isEmpty()) continue
+                    val samplesArray = obj.optJSONArray("fpsSamples")
+                    val samples = ArrayList<Int>(samplesArray?.length() ?: 0)
+                    if (samplesArray != null) {
+                        for (j in 0 until samplesArray.length()) {
+                            samples.add(samplesArray.optInt(j, 0).coerceAtLeast(0))
+                        }
+                    }
+                    val startMs = obj.optLong("startTimeMs", 0L)
+                    list.add(
+                        GameSessionRecord(
+                            id = obj.optString("id", "${startMs}_$pkg").ifBlank { "${startMs}_$pkg" },
+                            packageName = pkg,
+                            appLabel = obj.optString("appLabel", pkg.substringAfterLast('.'))
+                                .ifBlank { pkg.substringAfterLast('.') },
+                            startTimeMs = startMs,
+                            durationSec = obj.optInt("durationSec", 0).coerceAtLeast(0),
+                            avgFps = obj.optInt("avgFps", 0).coerceAtLeast(0),
+                            minFps = obj.optInt("minFps", 0).coerceAtLeast(0),
+                            maxFps = obj.optInt("maxFps", 0).coerceAtLeast(0),
+                            peakTempC = obj.optDouble("peakTempC", 0.0).toFloat().coerceAtLeast(0f),
+                            fpsSamples = samples.take(HyperShieldSettingsState.MAX_SESSION_GRAPH_POINTS),
+                        ),
+                    )
+                }
+                list.take(HyperShieldSettingsState.MAX_SAVED_GAME_SESSIONS)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        private fun serializeGameSessionsJson(records: List<GameSessionRecord>): String {
+            val array = JSONArray()
+            records.take(HyperShieldSettingsState.MAX_SAVED_GAME_SESSIONS).forEach { record ->
+                val samplesArray = JSONArray()
+                record.fpsSamples.take(HyperShieldSettingsState.MAX_SESSION_GRAPH_POINTS).forEach { fps ->
+                    samplesArray.put(fps.coerceAtLeast(0))
+                }
+                val obj = JSONObject().apply {
+                    put("id", record.id)
+                    put("packageName", record.packageName)
+                    put("appLabel", record.appLabel)
+                    put("startTimeMs", record.startTimeMs)
+                    put("durationSec", record.durationSec)
+                    put("avgFps", record.avgFps)
+                    put("minFps", record.minFps)
+                    put("maxFps", record.maxFps)
+                    put("peakTempC", record.peakTempC.toDouble())
+                    put("fpsSamples", samplesArray)
+                }
+                array.put(obj)
+            }
+            return array.toString()
         }
     }
 }
