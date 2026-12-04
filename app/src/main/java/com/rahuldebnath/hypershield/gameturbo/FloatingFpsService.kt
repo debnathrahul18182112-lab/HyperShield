@@ -84,6 +84,9 @@ class FloatingFpsService : Service() {
     private var activeHeightDp: Int = HyperShieldSettingsState.DEFAULT_OVERLAY_HEIGHT_DP
     private var activeScale: Float = 1.0f
     private var activeOpacity: Float = 0.88f
+    private var edgeHandleWidthDp: Int = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_WIDTH_DP
+    private var edgeHandleHeightDp: Int = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_HEIGHT_DP
+    private var edgeHandleOpacity: Float = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_OPACITY
     private var autoGamePackages: Set<String> = emptySet()
 
     private var hasLoadedInitialState: Boolean = false
@@ -93,11 +96,16 @@ class FloatingFpsService : Service() {
     private var isOverlayAdded = false
 
     private val applyStylingRunnable = Runnable {
+        hudSidebarController?.updateHandleAppearance(
+            edgeHandleWidthDp,
+            edgeHandleHeightDp,
+            edgeHandleOpacity,
+        )
         if (isOverlayAdded) {
             applyOverlayStyling()
             updateOverlayMetrics()
-            evaluateOverlayVisibility()
         }
+        evaluateOverlayVisibility()
     }
 
     // Real 1-second sliding-window Choreographer frame timing (zero fake/random numbers)
@@ -146,7 +154,17 @@ class FloatingFpsService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         preferences = HyperShieldPreferences(applicationContext)
-        hudSidebarController = HudSidebarController(this, windowManager)
+        hudSidebarController = HudSidebarController(
+            context = this,
+            windowManager = windowManager,
+            activeGamePackageProvider = { activeSelectedGamePkg },
+            onPanelOpenChanged = {
+                evaluateOverlayVisibility()
+                if (hudSidebarController?.isPanelOpen == true) {
+                    updateOverlayMetrics()
+                }
+            },
+        )
         ensureNotificationChannel()
         startForegroundNotif()
         _isServiceRunning.value = true
@@ -168,7 +186,7 @@ class FloatingFpsService : Service() {
         // Fast path for live UI slider / toggle updates once initial DataStore state is already loaded
         if (intent != null && intent.action == ACTION_UPDATE && hasLoadedInitialState) {
             applyIntentExtras(intent)
-            if (!alwaysShowNormalUse && !autoSelectedGamesOnly) {
+            if (!alwaysShowNormalUse && !autoSelectedGamesOnly && !showEdgeSidebarHandle) {
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -240,6 +258,24 @@ class FloatingFpsService : Service() {
                 HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
             )
         }
+        if (intent.hasExtra(EXTRA_EDGE_HANDLE_WIDTH_DP)) {
+            edgeHandleWidthDp = intent.getIntExtra(EXTRA_EDGE_HANDLE_WIDTH_DP, edgeHandleWidthDp).coerceIn(
+                HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP,
+                HyperShieldSettingsState.MAX_EDGE_HANDLE_WIDTH_DP,
+            )
+        }
+        if (intent.hasExtra(EXTRA_EDGE_HANDLE_HEIGHT_DP)) {
+            edgeHandleHeightDp = intent.getIntExtra(EXTRA_EDGE_HANDLE_HEIGHT_DP, edgeHandleHeightDp).coerceIn(
+                HyperShieldSettingsState.MIN_EDGE_HANDLE_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_EDGE_HANDLE_HEIGHT_DP,
+            )
+        }
+        if (intent.hasExtra(EXTRA_EDGE_HANDLE_OPACITY)) {
+            edgeHandleOpacity = intent.getFloatExtra(EXTRA_EDGE_HANDLE_OPACITY, edgeHandleOpacity).coerceIn(
+                HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY,
+                HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
+            )
+        }
         intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
             autoGamePackages = list.toSet()
             if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
@@ -250,7 +286,7 @@ class FloatingFpsService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (alwaysShowNormalUse || autoSelectedGamesOnly) {
+        if (alwaysShowNormalUse || autoSelectedGamesOnly || showEdgeSidebarHandle) {
             scheduleRestartBroadcast()
         }
     }
@@ -317,6 +353,18 @@ class FloatingFpsService : Service() {
             HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
             HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
         )
+        edgeHandleWidthDp = state.edgeHandleWidthDp.coerceIn(
+            HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP,
+            HyperShieldSettingsState.MAX_EDGE_HANDLE_WIDTH_DP,
+        )
+        edgeHandleHeightDp = state.edgeHandleHeightDp.coerceIn(
+            HyperShieldSettingsState.MIN_EDGE_HANDLE_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_EDGE_HANDLE_HEIGHT_DP,
+        )
+        edgeHandleOpacity = state.edgeHandleOpacity.coerceIn(
+            HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY,
+            HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
+        )
         autoGamePackages = state.autoFpsGamePackages
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
             activeSelectedGamePkg = null
@@ -324,7 +372,7 @@ class FloatingFpsService : Service() {
     }
 
     private fun activateOrStopOverlay() {
-        if (!alwaysShowNormalUse && !autoSelectedGamesOnly) {
+        if (!alwaysShowNormalUse && !autoSelectedGamesOnly && !showEdgeSidebarHandle) {
             stopSelf()
             return
         }
@@ -338,11 +386,17 @@ class FloatingFpsService : Service() {
             createOverlayView()
         }
 
+        hudSidebarController?.updateHandleAppearance(
+            edgeHandleWidthDp,
+            edgeHandleHeightDp,
+            edgeHandleOpacity,
+        )
+
         if (isOverlayAdded) {
             applyOverlayStyling()
             updateOverlayMetrics()
-            evaluateOverlayVisibility()
         }
+        evaluateOverlayVisibility()
 
         mainHandler.removeCallbacks(usagePollRunnable)
         if (autoSelectedGamesOnly) {
@@ -765,24 +819,39 @@ class FloatingFpsService : Service() {
     }
 
     private fun evaluateOverlayVisibility() {
-        val root = overlayRoot ?: return
         if (autoSelectedGamesOnly) {
             pollSelectedGameLifecycle()
         }
-        val shouldShow = alwaysShowNormalUse || (autoSelectedGamesOnly && activeSelectedGamePkg != null)
 
-        if (shouldShow) {
-            if (root.visibility != View.VISIBLE) {
-                root.visibility = View.VISIBLE
+        // All 3 toggles work independently:
+        // 1) FPS Pill shows whenever Always Show is ON, or Auto Games is ON and a selected game is active.
+        val showFpsPill = alwaysShowNormalUse || (autoSelectedGamesOnly && activeSelectedGamePkg != null)
+
+        // 2) Edge Handle shows whenever its toggle is ON:
+        //    - follows Selected Games mode when Always Show is OFF and Auto Games is ON
+        //    - otherwise always visible (when Always Show is ON, or when both FPS toggles are OFF)
+        val showEdgeHandle = showEdgeSidebarHandle && when {
+            alwaysShowNormalUse -> true
+            autoSelectedGamesOnly -> activeSelectedGamePkg != null
+            else -> true
+        }
+
+        overlayRoot?.let { root ->
+            val targetVisibility = if (showFpsPill) View.VISIBLE else View.GONE
+            if (root.visibility != targetVisibility) {
+                root.visibility = targetVisibility
             }
-            hudSidebarController?.setVisible(showEdgeSidebarHandle)
+        }
+        if (!showFpsPill) {
+            sparklineView?.clearSamples()
+        }
+
+        hudSidebarController?.setVisible(showEdgeHandle)
+
+        val needsLiveMetrics = showFpsPill || (showEdgeHandle && hudSidebarController?.isPanelOpen == true)
+        if (needsLiveMetrics) {
             startFrameTracking()
         } else {
-            if (root.visibility != View.GONE) {
-                root.visibility = View.GONE
-            }
-            hudSidebarController?.setVisible(false)
-            sparklineView?.clearSamples()
             stopFrameTracking()
         }
     }
@@ -851,38 +920,40 @@ class FloatingFpsService : Service() {
     }
 
     private fun updateOverlayMetrics(refreshHz: Int = getRealRefreshRateHz()) {
-        val primary = primaryTextView ?: return
-        val secondary = secondaryTextView ?: return
-        val tertiary = tertiaryTextView ?: return
-
         val clampedFps = latestFps.coerceIn(0, refreshHz)
         val tempC = getRealBatteryTempC()
-        val freeRamGb = getRealFreeRamGb()
-        val fpsColor = when {
-            clampedFps >= 55 -> COLOR_EMERALD
-            clampedFps >= 35 -> COLOR_AMBER
-            else -> COLOR_RED
-        }
 
-        primary.setTextColor(fpsColor)
+        val primary = primaryTextView
+        val secondary = secondaryTextView
+        val tertiary = tertiaryTextView
+        if (primary != null && secondary != null && tertiary != null) {
+            val freeRamGb = getRealFreeRamGb()
+            val fpsColor = when {
+                clampedFps >= 55 -> COLOR_EMERALD
+                clampedFps >= 35 -> COLOR_AMBER
+                else -> COLOR_RED
+            }
 
-        when (activePreset) {
-            FpsOverlayPreset.MINI -> {
-                primary.text = "%d FPS/Hz • %.1f°C".format(clampedFps, tempC)
-            }
-            FpsOverlayPreset.MEDIUM -> {
-                primary.text = "Display: %d FPS / %dHz".format(clampedFps, refreshHz)
-                secondary.text = "%.1f ms • %.1f°C".format(latestFrameMs, tempC)
-            }
-            FpsOverlayPreset.LARGE -> {
-                primary.text = "Display FPS: %d / %dHz".format(clampedFps, refreshHz)
-                secondary.text = "Frame: %.1f ms • Temp: %.1f°C".format(latestFrameMs, tempC)
-                tertiary.text = "Free RAM: %.2f GB".format(freeRamGb)
-            }
-        }
+            primary.setTextColor(fpsColor)
 
-        if (isChoreographerActive && frameTimestamps.isNotEmpty()) {
-            sparklineView?.pushSample(clampedFps, refreshHz)
+            when (activePreset) {
+                FpsOverlayPreset.MINI -> {
+                    primary.text = "%d FPS/Hz • %.1f°C".format(clampedFps, tempC)
+                }
+                FpsOverlayPreset.MEDIUM -> {
+                    primary.text = "Display: %d FPS / %dHz".format(clampedFps, refreshHz)
+                    secondary.text = "%.1f ms • %.1f°C".format(latestFrameMs, tempC)
+                }
+                FpsOverlayPreset.LARGE -> {
+                    primary.text = "Display FPS: %d / %dHz".format(clampedFps, refreshHz)
+                    secondary.text = "Frame: %.1f ms • Temp: %.1f°C".format(latestFrameMs, tempC)
+                    tertiary.text = "Free RAM: %.2f GB".format(freeRamGb)
+                }
+            }
+
+            if (isChoreographerActive && frameTimestamps.isNotEmpty() && overlayRoot?.visibility == View.VISIBLE) {
+                sparklineView?.pushSample(clampedFps, refreshHz)
+            }
         }
         hudSidebarController?.updateLiveMetrics(clampedFps, tempC)
     }
@@ -940,6 +1011,9 @@ class FloatingFpsService : Service() {
         const val EXTRA_HEIGHT_DP = "extra_height_dp"
         const val EXTRA_SCALE = "extra_scale"
         const val EXTRA_OPACITY = "extra_opacity"
+        const val EXTRA_EDGE_HANDLE_WIDTH_DP = "extra_edge_handle_width_dp"
+        const val EXTRA_EDGE_HANDLE_HEIGHT_DP = "extra_edge_handle_height_dp"
+        const val EXTRA_EDGE_HANDLE_OPACITY = "extra_edge_handle_opacity"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
 
         private val COLOR_EMERALD = Color.parseColor("#10B981")
@@ -957,15 +1031,15 @@ class FloatingFpsService : Service() {
         }
 
         fun syncWithSettings(context: Context, state: HyperShieldSettingsState) {
-            val wantsHud = state.fpsAlwaysShow || state.fpsAutoGamesOnly
-            if (!wantsHud) {
+            val wantsService = state.fpsAlwaysShow || state.fpsAutoGamesOnly || state.fpsEdgeSidebarEnabled
+            if (!wantsService) {
                 _lastOverlayError.value = null
                 stop(context)
                 return
             }
 
             if (!HardwareTelemetry.hasOverlayPermission(context)) {
-                _lastOverlayError.value = "Grant 'Display over other apps' permission to enable the Floating FPS HUD."
+                _lastOverlayError.value = "Grant 'Display over other apps' permission to enable the Floating HUD & Edge Sidebar."
                 stop(context)
                 return
             }
@@ -980,6 +1054,9 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_HEIGHT_DP, state.fpsOverlayHeightDp)
                 putExtra(EXTRA_SCALE, state.fpsOverlayScale)
                 putExtra(EXTRA_OPACITY, state.fpsOverlayOpacity)
+                putExtra(EXTRA_EDGE_HANDLE_WIDTH_DP, state.edgeHandleWidthDp)
+                putExtra(EXTRA_EDGE_HANDLE_HEIGHT_DP, state.edgeHandleHeightDp)
+                putExtra(EXTRA_EDGE_HANDLE_OPACITY, state.edgeHandleOpacity)
                 putStringArrayListExtra(
                     EXTRA_AUTO_GAME_PACKAGES,
                     ArrayList(state.autoFpsGamePackages),

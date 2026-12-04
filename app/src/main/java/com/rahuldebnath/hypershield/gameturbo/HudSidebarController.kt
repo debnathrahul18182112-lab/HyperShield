@@ -4,42 +4,54 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
-import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Manages the Left-Edge Glowing Cyan Handle overlay and the tap-to-open
- * Dark Obsidian "HyperShield HUD" floating sidebar panel.
+ * Manages the Left-Edge Glowing Cyan Handle overlay (with a generous 24dp touch hitbox)
+ * and the tap-to-open Dark Obsidian "HyperShield HUD" floating sidebar panel.
  */
 class HudSidebarController(
     private val context: Context,
     private val windowManager: WindowManager,
+    private val activeGamePackageProvider: () -> String? = { null },
+    private val onPanelOpenChanged: (Boolean) -> Unit = {},
 ) {
-    private var handleView: View? = null
+    private var handleContainerView: FrameLayout? = null
+    private var handleBarView: View? = null
+    private var handleBarDrawable: GradientDrawable? = null
     private var handleParams: WindowManager.LayoutParams? = null
     private var isHandleAdded: Boolean = false
+
+    private var handleWidthDp: Int = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_WIDTH_DP
+    private var handleHeightDp: Int = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_HEIGHT_DP
+    private var handleOpacity: Float = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_OPACITY
 
     private var panelView: LinearLayout? = null
     private var panelParams: WindowManager.LayoutParams? = null
     private var isPanelAdded: Boolean = false
+    private var lastPanelClosedElapsedMs: Long = 0L
 
     private var panelFpsValueView: TextView? = null
     private var panelTempValueView: TextView? = null
@@ -50,16 +62,65 @@ class HudSidebarController(
     private var latestFps: Int = 0
     private var latestTempC: Float = 0f
 
+    val isPanelOpen: Boolean
+        get() = isPanelAdded
+
+    fun updateHandleAppearance(widthDp: Int, heightDp: Int, opacity: Float) {
+        handleWidthDp = widthDp.coerceIn(
+            HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP,
+            HyperShieldSettingsState.MAX_EDGE_HANDLE_WIDTH_DP,
+        )
+        handleHeightDp = heightDp.coerceIn(
+            HyperShieldSettingsState.MIN_EDGE_HANDLE_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_EDGE_HANDLE_HEIGHT_DP,
+        )
+        handleOpacity = opacity.coerceIn(
+            HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY,
+            HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
+        )
+
+        val container = handleContainerView ?: return
+        val bar = handleBarView ?: return
+        val lp = handleParams ?: return
+        if (!isHandleAdded) return
+
+        val barWidthPx = dpToPx(handleWidthDp.toFloat())
+        val barHeightPx = dpToPx(handleHeightDp.toFloat())
+        val radius = dpToPx((handleWidthDp * 0.75f).coerceIn(4f, 10f)).toFloat()
+
+        handleBarDrawable?.cornerRadii = floatArrayOf(
+            0f, 0f,
+            radius, radius,
+            radius, radius,
+            0f, 0f,
+        )
+        bar.alpha = handleOpacity
+        bar.layoutParams = FrameLayout.LayoutParams(
+            barWidthPx,
+            barHeightPx,
+            Gravity.START or Gravity.CENTER_VERTICAL,
+        )
+
+        lp.width = maxOf(dpToPx(TOUCH_HITBOX_WIDTH_DP), barWidthPx)
+        lp.height = maxOf(dpToPx(MIN_TOUCH_HITBOX_HEIGHT_DP), barHeightPx + dpToPx(8f))
+        lp.x = 0
+        try {
+            windowManager.updateViewLayout(container, lp)
+        } catch (_: Exception) {
+            // Ignore if detached
+        }
+    }
+
     fun setVisible(visible: Boolean) {
         if (visible) {
             ensureHandleAttached()
-            handleView?.let { view ->
+            handleContainerView?.let { view ->
                 if (view.visibility != View.VISIBLE) {
                     view.visibility = View.VISIBLE
                 }
             }
         } else {
-            handleView?.let { view ->
+            handleContainerView?.let { view ->
                 if (view.visibility != View.GONE) {
                     view.visibility = View.GONE
                 }
@@ -95,7 +156,7 @@ class HudSidebarController(
     }
 
     fun onConfigurationChanged() {
-        val handle = handleView
+        val handle = handleContainerView
         val lp = handleParams
         if (isHandleAdded && handle != null && lp != null) {
             val screenHeight = getDisplayHeightPx()
@@ -127,7 +188,7 @@ class HudSidebarController(
     fun destroy() {
         closePanel()
         if (isHandleAdded) {
-            handleView?.let { view ->
+            handleContainerView?.let { view ->
                 try {
                     windowManager.removeView(view)
                 } catch (_: Exception) {
@@ -136,15 +197,20 @@ class HudSidebarController(
             }
             isHandleAdded = false
         }
-        handleView = null
+        handleContainerView = null
+        handleBarView = null
+        handleBarDrawable = null
         handleParams = null
     }
 
     private fun ensureHandleAttached() {
-        if (isHandleAdded && handleView != null) return
+        if (isHandleAdded && handleContainerView != null) return
         if (!Settings.canDrawOverlays(context)) return
 
-        val radius = dpToPx(5f).toFloat()
+        val barWidthPx = dpToPx(handleWidthDp.toFloat())
+        val barHeightPx = dpToPx(handleHeightDp.toFloat())
+        val radius = dpToPx((handleWidthDp * 0.75f).coerceIn(4f, 10f)).toFloat()
+
         val handleDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(COLOR_HANDLE_CYAN)
@@ -156,17 +222,29 @@ class HudSidebarController(
             )
             setStroke(dpToPx(0.8f), Color.parseColor("#66FFFFFF"))
         }
+        handleBarDrawable = handleDrawable
 
         val bar = View(context).apply {
             background = handleDrawable
-            alpha = HANDLE_IDLE_ALPHA
+            alpha = handleOpacity
+            layoutParams = FrameLayout.LayoutParams(
+                barWidthPx,
+                barHeightPx,
+                Gravity.START or Gravity.CENTER_VERTICAL,
+            )
+        }
+
+        // Generous 24dp wide transparent touch hitbox wrapping the visible cyan bar
+        val container = FrameLayout(context).apply {
+            setBackgroundColor(Color.TRANSPARENT)
             isClickable = true
             contentDescription = "Open HyperShield HUD"
+            addView(bar)
         }
 
         val params = WindowManager.LayoutParams(
-            dpToPx(5f),
-            dpToPx(56f),
+            maxOf(dpToPx(TOUCH_HITBOX_WIDTH_DP), barWidthPx),
+            maxOf(dpToPx(MIN_TOUCH_HITBOX_HEIGHT_DP), barHeightPx + dpToPx(8f)),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -183,7 +261,7 @@ class HudSidebarController(
         }
 
         val touchSlopPx = dpToPx(8f)
-        bar.setOnTouchListener(object : View.OnTouchListener {
+        container.setOnTouchListener(object : View.OnTouchListener {
             private var startY = 0
             private var startTouchY = 0f
             private var moved = false
@@ -195,7 +273,7 @@ class HudSidebarController(
                         startY = lp.y
                         startTouchY = event.rawY
                         moved = false
-                        v.alpha = 0.9f
+                        bar.alpha = maxOf(handleOpacity, 0.90f)
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
@@ -208,7 +286,7 @@ class HudSidebarController(
                             lp.x = 0
                             lp.y = (startY + deltaY.roundToInt()).coerceIn(-maxOffsetY, maxOffsetY)
                             try {
-                                windowManager.updateViewLayout(bar, lp)
+                                windowManager.updateViewLayout(container, lp)
                             } catch (_: Exception) {
                                 // Ignore if detached
                             }
@@ -216,7 +294,7 @@ class HudSidebarController(
                         true
                     }
                     MotionEvent.ACTION_UP -> {
-                        v.alpha = HANDLE_IDLE_ALPHA
+                        bar.alpha = handleOpacity
                         if (!moved) {
                             v.performClick()
                             togglePanel()
@@ -224,7 +302,7 @@ class HudSidebarController(
                         true
                     }
                     MotionEvent.ACTION_CANCEL -> {
-                        v.alpha = HANDLE_IDLE_ALPHA
+                        bar.alpha = handleOpacity
                         true
                     }
                     else -> false
@@ -232,14 +310,17 @@ class HudSidebarController(
             }
         })
 
-        handleView = bar
+        handleContainerView = container
+        handleBarView = bar
         handleParams = params
         try {
-            windowManager.addView(bar, params)
+            windowManager.addView(container, params)
             isHandleAdded = true
         } catch (_: Exception) {
             isHandleAdded = false
-            handleView = null
+            handleContainerView = null
+            handleBarView = null
+            handleBarDrawable = null
         }
     }
 
@@ -247,6 +328,8 @@ class HudSidebarController(
         if (isPanelAdded) {
             closePanel()
         } else {
+            // Avoid reopening right after an outside-touch closed the panel on the handle tap
+            if (SystemClock.elapsedRealtime() - lastPanelClosedElapsedMs < 240L) return
             openPanel()
         }
     }
@@ -260,7 +343,10 @@ class HudSidebarController(
             dpToPx(276f),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -277,6 +363,7 @@ class HudSidebarController(
         try {
             windowManager.addView(panel, params)
             isPanelAdded = true
+            onPanelOpenChanged(true)
             updateLiveMetrics(latestFps, latestTempC)
         } catch (_: Exception) {
             isPanelAdded = false
@@ -294,6 +381,7 @@ class HudSidebarController(
             }
         }
         isPanelAdded = false
+        lastPanelClosedElapsedMs = SystemClock.elapsedRealtime()
         panelView = null
         panelParams = null
         panelFpsValueView = null
@@ -301,6 +389,7 @@ class HudSidebarController(
         dndToggleButton = null
         brightnessLabelView = null
         brightnessSeekBar = null
+        onPanelOpenChanged(false)
     }
 
     private fun buildHudPanelView(): LinearLayout {
@@ -313,6 +402,14 @@ class HudSidebarController(
                 cornerRadius = dpToPx(24f).toFloat()
                 setColor(COLOR_PANEL_BG)
                 setStroke(dpToPx(1.5f), COLOR_CYAN_BORDER)
+            }
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                    closePanel()
+                    true
+                } else {
+                    false
+                }
             }
         }
 
@@ -414,7 +511,7 @@ class HudSidebarController(
 
         root.addView(verticalSpacer(12f))
 
-        // Brightness Slider Section (10–100%)
+        // Brightness Slider Section (raw 10..255 mapped smoothly)
         val brightnessBox = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = dpToPx(10f)
@@ -425,7 +522,8 @@ class HudSidebarController(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        val initialPercent = readCurrentBrightnessPercent()
+        val initialRaw = readCurrentBrightnessRaw()
+        val initialPercent = ((initialRaw / 255f) * 100f).roundToInt().coerceIn(4, 100)
         val brightLabel = TextView(context).apply {
             text = "Brightness  •  $initialPercent%"
             setTextColor(COLOR_TEXT_PRIMARY)
@@ -435,23 +533,35 @@ class HudSidebarController(
         brightnessLabelView = brightLabel
 
         val seekBar = SeekBar(context).apply {
-            max = 90 // represents 10%..100% (progress + 10)
-            progress = (initialPercent - 10).coerceIn(0, 90)
+            max = BRIGHTNESS_MAX_RAW - BRIGHTNESS_MIN_RAW // 245 steps for 10..255
+            progress = (initialRaw - BRIGHTNESS_MIN_RAW).coerceIn(0, max)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                private var promptedPermission = false
+
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                    val percent = (progress + 10).coerceIn(10, 100)
+                    val raw = (progress + BRIGHTNESS_MIN_RAW).coerceIn(BRIGHTNESS_MIN_RAW, BRIGHTNESS_MAX_RAW)
+                    val percent = ((raw / 255f) * 100f).roundToInt().coerceIn(4, 100)
                     brightnessLabelView?.text = "Brightness  •  $percent%"
                     if (fromUser) {
-                        applyScreenBrightness(percent)
+                        if (Settings.System.canWrite(context)) {
+                            applyScreenBrightnessRaw(raw)
+                        } else if (!promptedPermission) {
+                            promptedPermission = true
+                            openWriteSettingsPermission()
+                        }
                     }
                 }
 
-                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
-
-                override fun onStopTrackingTouch(sb: SeekBar?) {
+                override fun onStartTrackingTouch(sb: SeekBar?) {
+                    promptedPermission = false
                     if (!Settings.System.canWrite(context)) {
+                        promptedPermission = true
                         openWriteSettingsPermission()
                     }
+                }
+
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    promptedPermission = false
                 }
             })
         }
@@ -497,12 +607,20 @@ class HudSidebarController(
     private fun handleDndToggle() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (!nm.isNotificationPolicyAccessGranted) {
-            SystemSettingsNavigator.openDndAccessSettings(context)
+            try {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                // Ignore if settings unavailable
+            }
             Toast.makeText(
                 context,
                 "Grant Do Not Disturb access to toggle DND from HUD",
                 Toast.LENGTH_SHORT,
             ).show()
+            closePanel()
             return
         }
         val currentlyOn = nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
@@ -545,32 +663,51 @@ class HudSidebarController(
             return
         }
 
+        val activeGamePkg = activeGamePackageProvider()
+        val candidatePackages = LinkedHashSet<String>()
         var permissionRestricted = false
+
         try {
-            val running = am.runningAppProcesses.orEmpty()
-            for (proc in running) {
-                val isBackground = proc.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND
-                if (!isBackground) continue
-                for (pkg in proc.pkgList.orEmpty()) {
-                    if (pkg != context.packageName && !pkg.startsWith("com.android.systemui")) {
-                        try {
-                            am.killBackgroundProcesses(pkg)
-                        } catch (_: SecurityException) {
-                            permissionRestricted = true
-                        } catch (_: IllegalStateException) {
-                            // Process state changed
-                        } catch (_: Exception) {
-                            // Skip protected system process
-                        }
-                    }
+            for (proc in am.runningAppProcesses.orEmpty()) {
+                if (proc.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND) {
+                    proc.pkgList?.forEach { candidatePackages.add(it) }
                 }
             }
         } catch (_: SecurityException) {
             permissionRestricted = true
-        } catch (_: IllegalStateException) {
-            // Safe fallback on restricted Android versions
         } catch (_: Exception) {
-            // Safe fallback on restricted Android versions
+            // Fall back to installed user packages below
+        }
+
+        try {
+            val installed = context.packageManager.getInstalledApplications(0)
+            for (appInfo in installed) {
+                val isUserApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0
+                val isPersistent = (appInfo.flags and ApplicationInfo.FLAG_PERSISTENT) != 0
+                if (isUserApp && !isPersistent) {
+                    candidatePackages.add(appInfo.packageName)
+                }
+            }
+        } catch (_: Exception) {
+            // Safe fallback
+        }
+
+        for (pkg in candidatePackages) {
+            if (pkg == context.packageName ||
+                pkg == activeGamePkg ||
+                pkg.startsWith("com.android.systemui")
+            ) {
+                continue
+            }
+            try {
+                am.killBackgroundProcesses(pkg)
+            } catch (_: SecurityException) {
+                permissionRestricted = true
+            } catch (_: IllegalStateException) {
+                // Process state changed
+            } catch (_: Exception) {
+                // Skip protected process
+            }
         }
 
         val afterInfo = ActivityManager.MemoryInfo()
@@ -592,28 +729,31 @@ class HudSidebarController(
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
-    private fun readCurrentBrightnessPercent(): Int {
+    private fun readCurrentBrightnessRaw(): Int {
         return try {
-            val raw = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
-            ((raw / 255f) * 100f).roundToInt().coerceIn(10, 100)
+            Settings.System.getInt(
+                context.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+                128,
+            ).coerceIn(BRIGHTNESS_MIN_RAW, BRIGHTNESS_MAX_RAW)
         } catch (_: Exception) {
-            50
+            128
         }
     }
 
-    private fun applyScreenBrightness(percent: Int) {
+    private fun applyScreenBrightnessRaw(rawValue: Int) {
         if (!Settings.System.canWrite(context)) return
+        val clamped = rawValue.coerceIn(BRIGHTNESS_MIN_RAW, BRIGHTNESS_MAX_RAW)
         try {
             Settings.System.putInt(
                 context.contentResolver,
                 Settings.System.SCREEN_BRIGHTNESS_MODE,
                 Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
             )
-            val value = ((percent.coerceIn(10, 100) / 100f) * 255f).roundToInt().coerceIn(25, 255)
             Settings.System.putInt(
                 context.contentResolver,
                 Settings.System.SCREEN_BRIGHTNESS,
-                value,
+                clamped,
             )
         } catch (_: Exception) {
             // Ignore write failure
@@ -634,6 +774,7 @@ class HudSidebarController(
                 "Allow 'Modify system settings' to control brightness from HUD",
                 Toast.LENGTH_SHORT,
             ).show()
+            closePanel()
         } catch (_: Exception) {
             // Ignore if settings unavailable
         }
@@ -667,7 +808,11 @@ class HudSidebarController(
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, context.resources.displayMetrics).roundToInt()
 
     companion object {
-        private const val HANDLE_IDLE_ALPHA = 0.45f
+        private const val TOUCH_HITBOX_WIDTH_DP = 24f
+        private const val MIN_TOUCH_HITBOX_HEIGHT_DP = 48f
+        private const val BRIGHTNESS_MIN_RAW = 10
+        private const val BRIGHTNESS_MAX_RAW = 255
+
         private val COLOR_PANEL_BG = Color.parseColor("#F20B0F17")
         private val COLOR_CARD_BG = Color.parseColor("#141B26")
         private val COLOR_BORDER = Color.parseColor("#1E293B")

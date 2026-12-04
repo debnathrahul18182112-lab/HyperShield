@@ -124,6 +124,10 @@ fun FpsTurboTab(
     onChangeHeightDp: (Int) -> Unit,
     onChangeScale: (Float) -> Unit,
     onChangeOpacity: (Float) -> Unit,
+    onPreviewEdgeHandleAppearance: (widthDp: Int, heightDp: Int, opacity: Float) -> Unit,
+    onChangeEdgeHandleWidthDp: (Int) -> Unit,
+    onChangeEdgeHandleHeightDp: (Int) -> Unit,
+    onChangeEdgeHandleOpacity: (Float) -> Unit,
     onAddGame: (String) -> Unit,
     onRemoveGame: (String) -> Unit,
     onToggleAutoFpsGame: (String, Boolean) -> Unit,
@@ -147,7 +151,17 @@ fun FpsTurboTab(
     var sliderOpacity by remember(settings.fpsOverlayOpacity) {
         mutableFloatStateOf(settings.fpsOverlayOpacity)
     }
+    var edgeHandleWidthDp by remember(settings.edgeHandleWidthDp) {
+        mutableFloatStateOf(settings.edgeHandleWidthDp.toFloat())
+    }
+    var edgeHandleHeightDp by remember(settings.edgeHandleHeightDp) {
+        mutableFloatStateOf(settings.edgeHandleHeightDp.toFloat())
+    }
+    var edgeHandleOpacity by remember(settings.edgeHandleOpacity) {
+        mutableFloatStateOf(settings.edgeHandleOpacity)
+    }
     var lastLiveSyncElapsedMs by remember { mutableLongStateOf(0L) }
+    var lastEdgeSyncElapsedMs by remember { mutableLongStateOf(0L) }
 
     fun pushThrottledPreview(
         widthDp: Float = sliderWidthDp,
@@ -162,6 +176,22 @@ fun FpsTurboTab(
                 widthDp.roundToInt(),
                 heightDp.roundToInt(),
                 scale,
+                opacity,
+            )
+        }
+    }
+
+    fun pushThrottledEdgeHandlePreview(
+        widthDp: Float = edgeHandleWidthDp,
+        heightDp: Float = edgeHandleHeightDp,
+        opacity: Float = edgeHandleOpacity,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastEdgeSyncElapsedMs >= 120L) {
+            lastEdgeSyncElapsedMs = now
+            onPreviewEdgeHandleAppearance(
+                widthDp.roundToInt(),
+                heightDp.roundToInt(),
                 opacity,
             )
         }
@@ -580,7 +610,16 @@ fun FpsTurboTab(
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = settings.fpsEdgeSidebarEnabled,
-                        onCheckedChange = onToggleEdgeSidebar,
+                        onCheckedChange = { checked ->
+                            if (checked && !permissions.hasOverlay) {
+                                localPermissionHint = "Grant 'Display over other apps' first to display the Edge Sidebar Handle."
+                                SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                            } else {
+                                localPermissionHint = null
+                                if (checked) requestNotificationIfNeeded()
+                                onToggleEdgeSidebar(checked)
+                            }
+                        },
                         modifier = Modifier.testTag("fps_edge_sidebar_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF001F24),
@@ -987,6 +1026,183 @@ fun FpsTurboTab(
                         )
                     }
                 }
+            }
+        }
+
+        // Edge Handle Appearance Card (Width, Height, Opacity + 24dp easy-touch preview)
+        item {
+            ObsidianCard {
+                Text(
+                    text = "Edge Handle Appearance",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "24dp easy-touch zone around the left-edge bar • Applied live",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Live Edge Handle Preview
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(144.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianBg)
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    // Subtle 24dp easy-touch hitbox indicator flush on the left edge
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height((edgeHandleHeightDp + 8f).coerceAtLeast(48f).dp)
+                            .background(HyperCyan.copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(edgeHandleWidthDp.dp)
+                                .height(edgeHandleHeightDp.dp)
+                                .alpha(edgeHandleOpacity)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topEnd = (edgeHandleWidthDp * 0.75f).coerceIn(4f, 10f).dp,
+                                        bottomEnd = (edgeHandleWidthDp * 0.75f).coerceIn(4f, 10f).dp,
+                                    ),
+                                )
+                                .background(Color(0xCC00E5FF)),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(start = 28.dp, end = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "${edgeHandleWidthDp.roundToInt()} dp × ${edgeHandleHeightDp.roundToInt()} dp • ${(edgeHandleOpacity * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = HyperCyan,
+                        )
+                        Text(
+                            text = "Tap handle to open HUD • Tap outside to close",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 1. Handle Width Slider (4dp to 16dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Handle Width",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "${edgeHandleWidthDp.roundToInt()} dp",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                    )
+                }
+                Slider(
+                    value = edgeHandleWidthDp,
+                    onValueChange = { value ->
+                        edgeHandleWidthDp = value
+                        pushThrottledEdgeHandlePreview(widthDp = value)
+                    },
+                    onValueChangeFinished = {
+                        onChangeEdgeHandleWidthDp(edgeHandleWidthDp.roundToInt())
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP.toFloat()..
+                        HyperShieldSettingsState.MAX_EDGE_HANDLE_WIDTH_DP.toFloat(),
+                    modifier = Modifier.testTag("edge_handle_width_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = HyperCyan,
+                        activeTrackColor = HyperCyan,
+                        inactiveTrackColor = ObsidianBorder,
+                    ),
+                )
+
+                // 2. Handle Height Slider (44dp to 120dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Handle Height",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "${edgeHandleHeightDp.roundToInt()} dp",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                    )
+                }
+                Slider(
+                    value = edgeHandleHeightDp,
+                    onValueChange = { value ->
+                        edgeHandleHeightDp = value
+                        pushThrottledEdgeHandlePreview(heightDp = value)
+                    },
+                    onValueChangeFinished = {
+                        onChangeEdgeHandleHeightDp(edgeHandleHeightDp.roundToInt())
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_EDGE_HANDLE_HEIGHT_DP.toFloat()..
+                        HyperShieldSettingsState.MAX_EDGE_HANDLE_HEIGHT_DP.toFloat(),
+                    modifier = Modifier.testTag("edge_handle_height_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = HyperCyan,
+                        activeTrackColor = HyperCyan,
+                        inactiveTrackColor = ObsidianBorder,
+                    ),
+                )
+
+                // 3. Handle Opacity Slider (0.15f to 1.0f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Handle Opacity",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = "${(edgeHandleOpacity * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                    )
+                }
+                Slider(
+                    value = edgeHandleOpacity,
+                    onValueChange = { value ->
+                        edgeHandleOpacity = value
+                        pushThrottledEdgeHandlePreview(opacity = value)
+                    },
+                    onValueChangeFinished = {
+                        onChangeEdgeHandleOpacity(edgeHandleOpacity)
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY..
+                        HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
+                    modifier = Modifier.testTag("edge_handle_opacity_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = HyperCyan,
+                        activeTrackColor = HyperCyan,
+                        inactiveTrackColor = ObsidianBorder,
+                    ),
+                )
             }
         }
 

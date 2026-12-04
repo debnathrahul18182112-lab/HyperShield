@@ -387,6 +387,12 @@ fun HyperShieldApp(
                     onChangeHeightDp = { viewModel.setFpsOverlayHeightDp(it) },
                     onChangeScale = { viewModel.setFpsOverlayScale(it) },
                     onChangeOpacity = { viewModel.setFpsOverlayOpacity(it) },
+                    onPreviewEdgeHandleAppearance = { w, h, o ->
+                        viewModel.previewEdgeHandleAppearance(w, h, o)
+                    },
+                    onChangeEdgeHandleWidthDp = { viewModel.setEdgeHandleWidthDp(it) },
+                    onChangeEdgeHandleHeightDp = { viewModel.setEdgeHandleHeightDp(it) },
+                    onChangeEdgeHandleOpacity = { viewModel.setEdgeHandleOpacity(it) },
                     onAddGame = { viewModel.addSelectedGame(it) },
                     onRemoveGame = { viewModel.removeSelectedGame(it) },
                     onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },

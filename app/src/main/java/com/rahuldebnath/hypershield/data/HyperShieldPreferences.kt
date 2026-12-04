@@ -43,6 +43,9 @@ data class HyperShieldSettingsState(
     val fpsOverlayHeightDp: Int = DEFAULT_OVERLAY_HEIGHT_DP,
     val fpsOverlayScale: Float = 1.0f,
     val fpsOverlayOpacity: Float = 0.88f,
+    val edgeHandleWidthDp: Int = DEFAULT_EDGE_HANDLE_WIDTH_DP,
+    val edgeHandleHeightDp: Int = DEFAULT_EDGE_HANDLE_HEIGHT_DP,
+    val edgeHandleOpacity: Float = DEFAULT_EDGE_HANDLE_OPACITY,
     val selectedGamePackages: Set<String> = emptySet(),
     val autoFpsGamePackages: Set<String> = emptySet(),
     val lastSecurityScore: Int = -1,
@@ -62,6 +65,18 @@ data class HyperShieldSettingsState(
 
         const val MIN_OVERLAY_OPACITY = 0.40f
         const val MAX_OVERLAY_OPACITY = 1.0f
+
+        const val MIN_EDGE_HANDLE_WIDTH_DP = 4
+        const val MAX_EDGE_HANDLE_WIDTH_DP = 16
+        const val DEFAULT_EDGE_HANDLE_WIDTH_DP = 6
+
+        const val MIN_EDGE_HANDLE_HEIGHT_DP = 44
+        const val MAX_EDGE_HANDLE_HEIGHT_DP = 120
+        const val DEFAULT_EDGE_HANDLE_HEIGHT_DP = 64
+
+        const val MIN_EDGE_HANDLE_OPACITY = 0.15f
+        const val MAX_EDGE_HANDLE_OPACITY = 1.0f
+        const val DEFAULT_EDGE_HANDLE_OPACITY = 0.55f
     }
 }
 
@@ -76,6 +91,9 @@ class HyperShieldPreferences(private val context: Context) {
         val FPS_OVERLAY_HEIGHT_DP = intPreferencesKey("fps_overlay_height_dp")
         val FPS_OVERLAY_SCALE = floatPreferencesKey("fps_overlay_scale")
         val FPS_OVERLAY_OPACITY = floatPreferencesKey("fps_overlay_opacity")
+        val EDGE_HANDLE_WIDTH_DP = intPreferencesKey("edge_handle_width_dp")
+        val EDGE_HANDLE_HEIGHT_DP = intPreferencesKey("edge_handle_height_dp")
+        val EDGE_HANDLE_OPACITY = floatPreferencesKey("edge_handle_opacity")
         val SELECTED_GAME_PACKAGES = stringSetPreferencesKey("selected_game_packages")
         val AUTO_FPS_GAME_PACKAGES = stringSetPreferencesKey("auto_fps_game_packages")
         val LAST_SECURITY_SCORE = intPreferencesKey("last_security_score")
@@ -108,6 +126,24 @@ class HyperShieldPreferences(private val context: Context) {
                 .coerceIn(
                     HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
                     HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+                ),
+            edgeHandleWidthDp = (prefs[Keys.EDGE_HANDLE_WIDTH_DP]
+                ?: HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_WIDTH_DP)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP,
+                    HyperShieldSettingsState.MAX_EDGE_HANDLE_WIDTH_DP,
+                ),
+            edgeHandleHeightDp = (prefs[Keys.EDGE_HANDLE_HEIGHT_DP]
+                ?: HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_HEIGHT_DP)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_EDGE_HANDLE_HEIGHT_DP,
+                    HyperShieldSettingsState.MAX_EDGE_HANDLE_HEIGHT_DP,
+                ),
+            edgeHandleOpacity = (prefs[Keys.EDGE_HANDLE_OPACITY]
+                ?: HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_OPACITY)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY,
+                    HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
                 ),
             selectedGamePackages = prefs[Keys.SELECTED_GAME_PACKAGES] ?: emptySet(),
             autoFpsGamePackages = prefs[Keys.AUTO_FPS_GAME_PACKAGES] ?: emptySet(),
@@ -170,6 +206,33 @@ class HyperShieldPreferences(private val context: Context) {
             it[Keys.FPS_OVERLAY_OPACITY] = opacity.coerceIn(
                 HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
                 HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+            )
+        }
+    }
+
+    suspend fun setEdgeHandleWidthDp(widthDp: Int) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.EDGE_HANDLE_WIDTH_DP] = widthDp.coerceIn(
+                HyperShieldSettingsState.MIN_EDGE_HANDLE_WIDTH_DP,
+                HyperShieldSettingsState.MAX_EDGE_HANDLE_WIDTH_DP,
+            )
+        }
+    }
+
+    suspend fun setEdgeHandleHeightDp(heightDp: Int) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.EDGE_HANDLE_HEIGHT_DP] = heightDp.coerceIn(
+                HyperShieldSettingsState.MIN_EDGE_HANDLE_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_EDGE_HANDLE_HEIGHT_DP,
+            )
+        }
+    }
+
+    suspend fun setEdgeHandleOpacity(opacity: Float) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.EDGE_HANDLE_OPACITY] = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_EDGE_HANDLE_OPACITY,
+                HyperShieldSettingsState.MAX_EDGE_HANDLE_OPACITY,
             )
         }
     }

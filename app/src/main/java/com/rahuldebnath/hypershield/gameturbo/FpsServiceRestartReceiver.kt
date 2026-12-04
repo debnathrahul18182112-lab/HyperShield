@@ -24,7 +24,7 @@ class FpsServiceRestartReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val state = HyperShieldPreferences(appContext).readSnapshot()
-                if (state.fpsAlwaysShow || state.fpsAutoGamesOnly) {
+                if (state.fpsAlwaysShow || state.fpsAutoGamesOnly || state.fpsEdgeSidebarEnabled) {
                     val serviceIntent = Intent(appContext, FloatingFpsService::class.java)
                     try {
                         ContextCompat.startForegroundService(appContext, serviceIntent)
