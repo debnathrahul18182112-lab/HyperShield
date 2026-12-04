@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Refresh
@@ -47,6 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.R
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
+import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.UpdateDownloadState
 import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
@@ -178,6 +180,73 @@ fun SettingsScreen(
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = Color(0xFF001B20),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1-Tap Standalone FPS Turbo Home Screen Shortcut Card
+        item {
+            ObsidianCard(contentPadding = 18.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = "FPS Turbo Home Shortcut",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Launch FPS Turbo directly from your launcher like a standalone Game Turbo app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = "1-Tap Pin",
+                        accentColor = HyperCyan,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { ShortcutHelper.pinFpsTurboShortcut(context) }
+                        .testTag("settings_pin_fps_turbo_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = HyperCyan.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.55f)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddToHomeScreen,
+                            contentDescription = "Add FPS Turbo to Home Screen",
+                            tint = HyperCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Add FPS Turbo to Home Screen",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = HyperCyan,
                             fontWeight = FontWeight.Bold,
                         )
                     }

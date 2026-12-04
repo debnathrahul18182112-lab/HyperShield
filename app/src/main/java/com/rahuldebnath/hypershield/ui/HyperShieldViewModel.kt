@@ -538,6 +538,24 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun setShowLivePing(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setShowLivePing(enabled)
+            val updated = settings.value.copy(showLivePing = enabled)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setCrosshairEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setCrosshairEnabled(enabled)
+            val updated = settings.value.copy(crosshairEnabled = enabled)
+            FloatingFpsService.syncWithSettings(appContext, updated)
+        }
+    }
+
     fun setShizukuProMode(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setShizukuProMode(enabled)

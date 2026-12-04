@@ -43,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,10 +71,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.rahuldebnath.hypershield.hardware.RiskLevel
+import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.components.HyperPrimaryGradient
 import com.rahuldebnath.hypershield.ui.screens.BatteryScreen
 import com.rahuldebnath.hypershield.ui.screens.CleanerScreen
+import com.rahuldebnath.hypershield.ui.screens.FpsTurboStandaloneScreen
 import com.rahuldebnath.hypershield.ui.screens.HomeScreen
 import com.rahuldebnath.hypershield.ui.screens.QuickToolDestination
 import com.rahuldebnath.hypershield.ui.screens.SettingsScreen
@@ -96,6 +99,7 @@ const val ROUTE_CLEANER = "cleaner"
 const val ROUTE_BATTERY = "battery"
 const val ROUTE_TOOLS = "tools"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_FPS_TURBO = "fps_turbo"
 
 private data class BottomNavTab(
     val route: String,
@@ -108,6 +112,8 @@ private data class BottomNavTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HyperShieldApp(
+    requestedRoute: String? = null,
+    onRouteHandled: () -> Unit = {},
     viewModel: HyperShieldViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -116,7 +122,16 @@ fun HyperShieldApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
 
-    var selectedToolsSubTab by rememberSaveable { mutableStateOf(ToolsSubTab.FPS_TURBO) }
+    var selectedToolsSubTab by rememberSaveable { mutableStateOf(ToolsSubTab.PERMS) }
+
+    LaunchedEffect(requestedRoute) {
+        if (requestedRoute == ShortcutHelper.ROUTE_VALUE_FPS_TURBO) {
+            navController.navigate(ROUTE_FPS_TURBO) {
+                launchSingleTop = true
+            }
+            onRouteHandled()
+        }
+    }
 
     // Refresh permissions & telemetry whenever user returns from system settings
     DisposableEffect(lifecycleOwner) {
@@ -203,8 +218,9 @@ fun HyperShieldApp(
         containerColor = ObsidianBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                TopAppBar(
+            if (currentRoute != ROUTE_FPS_TURBO) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = ObsidianBg,
                         titleContentColor = TextPrimary,
@@ -310,10 +326,11 @@ fun HyperShieldApp(
                     },
                 )
                 HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
+                }
             }
         },
         bottomBar = {
-            if (currentRoute != ROUTE_SETTINGS) {
+            if (currentRoute != ROUTE_SETTINGS && currentRoute != ROUTE_FPS_TURBO) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
                     NavigationBar(
@@ -384,8 +401,9 @@ fun HyperShieldApp(
                                 navigateToTopTab(ROUTE_TOOLS)
                             }
                             QuickToolDestination.FLOATING_FPS -> {
-                                selectedToolsSubTab = ToolsSubTab.FPS_TURBO
-                                navigateToTopTab(ROUTE_TOOLS)
+                                navController.navigate(ROUTE_FPS_TURBO) {
+                                    launchSingleTop = true
+                                }
                             }
                             QuickToolDestination.CHECK_UPDATES -> {
                                 navController.navigate(ROUTE_SETTINGS)
@@ -393,6 +411,7 @@ fun HyperShieldApp(
                             }
                         }
                     },
+                    onPinFpsTurboShortcut = { ShortcutHelper.pinFpsTurboShortcut(context) },
                 )
             }
 
@@ -425,6 +444,19 @@ fun HyperShieldApp(
                 ToolsScreen(
                     selectedTab = selectedToolsSubTab,
                     onSelectTab = { selectedToolsSubTab = it },
+                    allInstalledApps = allInstalledApps,
+                    isLoadingApps = isLoadingApps,
+                    showSystemApps = showSystemApps,
+                    auditedApps = auditedApps,
+                    isAuditingPermissions = isAuditingPermissions,
+                    onRefreshAudit = { viewModel.runPermissionAudit() },
+                    onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
+                    onRefreshApps = { viewModel.loadInstalledApps() },
+                )
+            }
+
+            composable(ROUTE_FPS_TURBO) {
+                FpsTurboStandaloneScreen(
                     settings = settings,
                     permissions = permissions,
                     deviceInfo = deviceInfo,
@@ -432,11 +464,6 @@ fun HyperShieldApp(
                     fpsOverlayNotice = fpsOverlayNotice,
                     onDismissOverlayNotice = { viewModel.clearFpsOverlayNotice() },
                     launcherApps = launcherApps,
-                    allInstalledApps = allInstalledApps,
-                    isLoadingApps = isLoadingApps,
-                    showSystemApps = showSystemApps,
-                    auditedApps = auditedApps,
-                    isAuditingPermissions = isAuditingPermissions,
                     onToggleAlwaysShow = { viewModel.setFpsAlwaysShow(it) },
                     onToggleAutoGamesOnly = { viewModel.setFpsAutoGamesOnly(it) },
                     onToggleSidebarAlwaysShow = { viewModel.setSidebarAlwaysShow(it) },
@@ -460,15 +487,19 @@ fun HyperShieldApp(
                     onToggleThermalAlert = { viewModel.setThermalAlertEnabled(it) },
                     onSelectThermalThresholdC = { viewModel.setThermalAlertThresholdC(it) },
                     onToggleLiveNetSpeed = { viewModel.setShowLiveNetSpeed(it) },
+                    onToggleLivePing = { viewModel.setShowLivePing(it) },
+                    onToggleCrosshair = { viewModel.setCrosshairEnabled(it) },
                     onToggleShizukuProMode = { viewModel.setShizukuProMode(it) },
                     onClearGameSessions = { viewModel.clearGameSessions() },
                     onAddGame = { viewModel.addSelectedGame(it) },
                     onRemoveGame = { viewModel.removeSelectedGame(it) },
                     onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },
                     onRefreshPermissions = { viewModel.refreshLiveHardware() },
-                    onRefreshAudit = { viewModel.runPermissionAudit() },
-                    onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
-                    onRefreshApps = { viewModel.loadInstalledApps() },
+                    onBack = {
+                        if (!navController.popBackStack()) {
+                            navigateToTopTab(ROUTE_HOME)
+                        }
+                    },
                 )
             }
 

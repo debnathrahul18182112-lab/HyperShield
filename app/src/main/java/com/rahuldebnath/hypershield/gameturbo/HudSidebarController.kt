@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
@@ -42,9 +43,17 @@ data class HudControlState(
     val scale: Float = 1.0f,
     val opacity: Float = 0.88f,
     val showLiveNetSpeed: Boolean = false,
+    val showLivePing: Boolean = false,
     val telemetryRefreshIntervalMs: Long = HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS,
     val thermalAlertEnabled: Boolean = false,
     val thermalAlertThresholdC: Int = HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C,
+    val crosshairEnabled: Boolean = false,
+    val crosshairStyle: CrosshairStyle = CrosshairStyle.DOT,
+    val crosshairColor: Int = HyperShieldSettingsState.DEFAULT_CROSSHAIR_COLOR,
+    val crosshairSizeDp: Int = HyperShieldSettingsState.DEFAULT_CROSSHAIR_SIZE_DP,
+    val crosshairOpacity: Float = HyperShieldSettingsState.DEFAULT_CROSSHAIR_OPACITY,
+    val crosshairOffsetX: Int = 0,
+    val crosshairOffsetY: Int = 0,
 )
 
 interface HudControlCallbacks {
@@ -57,15 +66,24 @@ interface HudControlCallbacks {
     fun onCommitScale(scale: Float)
     fun onCommitOpacity(opacity: Float)
     fun onToggleShowLiveNetSpeed(enabled: Boolean)
+    fun onToggleShowLivePing(enabled: Boolean)
     fun onSelectTelemetryRefreshMs(intervalMs: Long)
     fun onToggleThermalAlert(enabled: Boolean)
     fun onSelectThermalThresholdC(thresholdC: Int)
+    fun onToggleCrosshair(enabled: Boolean)
+    fun onSelectCrosshairStyle(style: CrosshairStyle)
+    fun onSelectCrosshairColor(colorInt: Int)
+    fun onPreviewCrosshairAppearance(sizeDp: Int, opacity: Float)
+    fun onCommitCrosshairSizeDp(sizeDp: Int)
+    fun onCommitCrosshairOpacity(opacity: Float)
+    fun onNudgeCrosshairOffset(dx: Int, dy: Int)
+    fun onResetCrosshairOffset()
 }
 
 /**
  * Manages the Left-Edge Glowing Cyan Handle overlay (with a generous 24dp touch hitbox)
- * and the tap-to-open Dark Obsidian 3-Tab "HyperShield HUD" floating game sidebar
- * (Quick | Size | Alerts) with outside-tap dismiss and DataStore sync.
+ * and the tap-to-open Dark Obsidian 4-Tab "HyperShield HUD" floating game sidebar
+ * (Quick | Size | Alerts | Aim) with outside-tap dismiss and DataStore sync.
  */
 class HudSidebarController(
     private val context: Context,
@@ -79,6 +97,7 @@ class HudSidebarController(
         QUICK,
         SIZE,
         ALERTS,
+        AIM,
     }
 
     private var handleContainerView: FrameLayout? = null
@@ -128,9 +147,20 @@ class HudSidebarController(
 
     // Tab 3 (Alerts) views
     private var netSpeedToggleButton: TextView? = null
+    private var livePingToggleButton: TextView? = null
     private val refreshButtons = mutableMapOf<Long, TextView>()
     private var thermalToggleButton: TextView? = null
     private val thermalThresholdButtons = mutableMapOf<Int, TextView>()
+
+    // Tab 4 (Aim / Crosshair) views
+    private var crosshairToggleButton: TextView? = null
+    private val crosshairStyleButtons = mutableMapOf<CrosshairStyle, TextView>()
+    private val crosshairSwatchViews = mutableMapOf<Int, View>()
+    private var crosshairSizeLabel: TextView? = null
+    private var crosshairSizeSeekBar: SeekBar? = null
+    private var crosshairOpacityLabel: TextView? = null
+    private var crosshairOpacitySeekBar: SeekBar? = null
+    private var crosshairOffsetLabel: TextView? = null
 
     private var latestFps: Int = 0
     private var latestRefreshHz: Int = 60
@@ -310,6 +340,18 @@ class HudSidebarController(
             }
         }
 
+        livePingToggleButton?.let { btn ->
+            if (state.showLivePing) {
+                btn.text = "Show Live Ping (ms): ON"
+                btn.setTextColor(COLOR_DARK_ON_ACCENT)
+                btn.background = roundedChipDrawable(COLOR_EMERALD, COLOR_EMERALD, 11f)
+            } else {
+                btn.text = "Show Live Ping (ms): OFF"
+                btn.setTextColor(COLOR_TEXT_PRIMARY)
+                btn.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+            }
+        }
+
         refreshButtons.forEach { (intervalMs, btn) ->
             val selected = intervalMs == state.telemetryRefreshIntervalMs
             btn.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
@@ -348,6 +390,62 @@ class HudSidebarController(
                 10f,
             )
         }
+
+        // Aim tab controls
+        crosshairToggleButton?.let { btn ->
+            if (state.crosshairEnabled) {
+                btn.text = "Crosshair: ON"
+                btn.setTextColor(COLOR_DARK_ON_ACCENT)
+                btn.background = roundedChipDrawable(COLOR_EMERALD, COLOR_EMERALD, 11f)
+            } else {
+                btn.text = "Crosshair: OFF"
+                btn.setTextColor(COLOR_TEXT_PRIMARY)
+                btn.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+            }
+        }
+
+        crosshairStyleButtons.forEach { (style, btn) ->
+            val selected = style == state.crosshairStyle
+            btn.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
+            btn.background = roundedChipDrawable(
+                if (selected) COLOR_CYAN else COLOR_INNER_BG,
+                if (selected) COLOR_CYAN else COLOR_BORDER,
+                10f,
+            )
+        }
+
+        crosshairSwatchViews.forEach { (swatchColor, view) ->
+            val selected = swatchColor == state.crosshairColor
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(swatchColor)
+                setStroke(
+                    dpToPx(if (selected) 2.5f else 1f),
+                    if (selected) Color.WHITE else COLOR_BORDER,
+                )
+            }
+            view.scaleX = if (selected) 1.12f else 1.0f
+            view.scaleY = if (selected) 1.12f else 1.0f
+        }
+
+        isSyncingSliders = true
+        try {
+            val chSizeProgress = (state.crosshairSizeDp - HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP)
+                .coerceIn(
+                    0,
+                    HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP - HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+                )
+            crosshairSizeSeekBar?.progress = chSizeProgress
+            crosshairSizeLabel?.text = "${state.crosshairSizeDp} dp"
+
+            val chOpacityPct = (state.crosshairOpacity * 100f).roundToInt().coerceIn(30, 100)
+            crosshairOpacitySeekBar?.progress = chOpacityPct - 30
+            crosshairOpacityLabel?.text = "$chOpacityPct%"
+        } finally {
+            isSyncingSliders = false
+        }
+
+        crosshairOffsetLabel?.text = "X ${state.crosshairOffsetX}px • Y ${state.crosshairOffsetY}px"
     }
 
     fun onConfigurationChanged() {
@@ -589,6 +687,8 @@ class HudSidebarController(
         presetButtons.clear()
         refreshButtons.clear()
         thermalThresholdButtons.clear()
+        crosshairStyleButtons.clear()
+        crosshairSwatchViews.clear()
         panelFpsValueView = null
         panelTempValueView = null
         panelNetValueView = null
@@ -608,7 +708,14 @@ class HudSidebarController(
         opacityValueLabel = null
         opacitySeekBar = null
         netSpeedToggleButton = null
+        livePingToggleButton = null
         thermalToggleButton = null
+        crosshairToggleButton = null
+        crosshairSizeLabel = null
+        crosshairSizeSeekBar = null
+        crosshairOpacityLabel = null
+        crosshairOpacitySeekBar = null
+        crosshairOffsetLabel = null
         onPanelOpenChanged(false)
     }
 
@@ -618,6 +725,8 @@ class HudSidebarController(
         presetButtons.clear()
         refreshButtons.clear()
         thermalThresholdButtons.clear()
+        crosshairStyleButtons.clear()
+        crosshairSwatchViews.clear()
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -671,7 +780,7 @@ class HudSidebarController(
 
         root.addView(verticalSpacer(10f))
 
-        // 2. Clean 3-Pill Segmented Tab Bar: [ Quick | Size | Alerts ]
+        // 2. Clean 4-Pill Segmented Tab Bar: [ Quick | Size | Alerts | Aim ]
         val tabBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             val pad = dpToPx(3f)
@@ -686,14 +795,17 @@ class HudSidebarController(
             SidebarTab.QUICK to "Quick",
             SidebarTab.SIZE to "Size",
             SidebarTab.ALERTS to "Alerts",
+            SidebarTab.AIM to "Aim",
         )
         tabItems.forEachIndexed { idx, (tab, label) ->
             val btn = TextView(context).apply {
                 text = label
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
-                setPadding(dpToPx(6f), dpToPx(7f), dpToPx(6f), dpToPx(7f))
+                setPadding(dpToPx(4f), dpToPx(7f), dpToPx(4f), dpToPx(7f))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = dpToPx(3f)
                 }
@@ -706,7 +818,7 @@ class HudSidebarController(
 
         root.addView(verticalSpacer(10f))
 
-        // 3. Scrollable Max-Height Body Container hosting the 3 tab pages
+        // 3. Scrollable Max-Height Body Container hosting the 4 tab pages
         val scroll = MaxHeightScrollView(context, computeMaxBodyHeightPx()).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -728,14 +840,17 @@ class HudSidebarController(
         val quickTab = buildQuickTabContent()
         val sizeTab = buildSizeTabContent()
         val alertsTab = buildAlertsTabContent()
+        val aimTab = buildAimTabContent()
 
         tabContainers[SidebarTab.QUICK] = quickTab
         tabContainers[SidebarTab.SIZE] = sizeTab
         tabContainers[SidebarTab.ALERTS] = alertsTab
+        tabContainers[SidebarTab.AIM] = aimTab
 
         bodyHost.addView(quickTab)
         bodyHost.addView(sizeTab)
         bodyHost.addView(alertsTab)
+        bodyHost.addView(aimTab)
 
         scroll.addView(bodyHost)
         root.addView(scroll)
@@ -1175,6 +1290,19 @@ class HudSidebarController(
         netSpeedToggleButton = netBtn
         container.addView(netBtn)
 
+        container.addView(verticalSpacer(8f))
+
+        // Real Live Ping (ms) Toggle Button
+        val pingBtn = buildPillActionButton(
+            text = "Show Live Ping (ms): OFF",
+            onClick = {
+                val next = !controlStateProvider().showLivePing
+                callbacks?.onToggleShowLivePing(next)
+            },
+        )
+        livePingToggleButton = pingBtn
+        container.addView(pingBtn)
+
         container.addView(verticalSpacer(10f))
 
         // Refresh Rate Card (0.5s | 1s | 2s)
@@ -1268,6 +1396,279 @@ class HudSidebarController(
         thermalCard.addView(threshRow)
         container.addView(thermalCard)
 
+        return container
+    }
+
+    // -------------------------------------------------------------------------
+    // TAB 4: AIM (Touch-Through Floating Gaming Crosshair Studio)
+    // -------------------------------------------------------------------------
+    private fun buildAimTabContent(): LinearLayout {
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val cur = controlStateProvider()
+
+        // Crosshair Master ON/OFF Toggle
+        val toggleBtn = buildPillActionButton(
+            text = "Crosshair: OFF",
+            onClick = {
+                val next = !controlStateProvider().crosshairEnabled
+                callbacks?.onToggleCrosshair(next)
+            },
+        )
+        crosshairToggleButton = toggleBtn
+        container.addView(toggleBtn)
+
+        container.addView(verticalSpacer(10f))
+
+        // Style & Color Card
+        val styleCard = buildInnerCard()
+        styleCard.addView(
+            TextView(context).apply {
+                text = "Reticle Style"
+                setTextColor(COLOR_TEXT_SECONDARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            },
+        )
+        styleCard.addView(verticalSpacer(6f))
+
+        val styleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        CrosshairStyle.entries.forEachIndexed { idx, style ->
+            val btn = TextView(context).apply {
+                text = style.label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                setPadding(dpToPx(4f), dpToPx(8f), dpToPx(4f), dpToPx(8f))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dpToPx(5f)
+                }
+                setOnClickListener { callbacks?.onSelectCrosshairStyle(style) }
+            }
+            crosshairStyleButtons[style] = btn
+            styleRow.addView(btn)
+        }
+        styleCard.addView(styleRow)
+        styleCard.addView(verticalSpacer(10f))
+
+        styleCard.addView(
+            TextView(context).apply {
+                text = "Reticle Color"
+                setTextColor(COLOR_TEXT_SECONDARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            },
+        )
+        styleCard.addView(verticalSpacer(8f))
+
+        val swatchRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val swatchSizePx = dpToPx(26f)
+        HyperShieldSettingsState.CROSSHAIR_COLOR_SWATCHES.forEachIndexed { idx, swatchColor ->
+            val wrapper = FrameLayout(context).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dpToPx(34f), 1f).apply {
+                    if (idx > 0) marginStart = dpToPx(2f)
+                }
+                setOnClickListener { callbacks?.onSelectCrosshairColor(swatchColor) }
+            }
+            val circle = View(context).apply {
+                layoutParams = FrameLayout.LayoutParams(swatchSizePx, swatchSizePx, Gravity.CENTER)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(swatchColor)
+                    setStroke(dpToPx(1f), COLOR_BORDER)
+                }
+            }
+            crosshairSwatchViews[swatchColor] = circle
+            wrapper.addView(circle)
+            swatchRow.addView(wrapper)
+        }
+        styleCard.addView(swatchRow)
+        container.addView(styleCard)
+
+        container.addView(verticalSpacer(10f))
+
+        // Size & Opacity Sliders Card
+        val slidersCard = buildInnerCard()
+
+        fun currentAimPair(): Pair<Int, Float> {
+            val sizeDp = (crosshairSizeSeekBar?.progress
+                ?: (cur.crosshairSizeDp - HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP)) +
+                HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP
+            val opacity = ((crosshairOpacitySeekBar?.progress
+                ?: ((cur.crosshairOpacity * 100f).roundToInt() - 30)) + 30) / 100f
+            return sizeDp to opacity
+        }
+
+        val (sizeHeader, sizeVal) = buildSliderHeader("Crosshair Size", "${cur.crosshairSizeDp} dp")
+        crosshairSizeLabel = sizeVal
+        val sizeSeek = styledSeekBar(
+            maxVal = HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP - HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+            initialVal = cur.crosshairSizeDp - HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+        ).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val sizeDp = progress + HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP
+                    crosshairSizeLabel?.text = "$sizeDp dp"
+                    if (fromUser && !isSyncingSliders) {
+                        val (s, o) = currentAimPair()
+                        callbacks?.onPreviewCrosshairAppearance(s, o)
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val sizeDp = (sb?.progress ?: 0) + HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP
+                    callbacks?.onCommitCrosshairSizeDp(sizeDp)
+                }
+            })
+        }
+        crosshairSizeSeekBar = sizeSeek
+        slidersCard.addView(sizeHeader)
+        slidersCard.addView(sizeSeek)
+        slidersCard.addView(verticalSpacer(6f))
+
+        val initOpPct = (cur.crosshairOpacity * 100f).roundToInt().coerceIn(30, 100)
+        val (opHeader, opVal) = buildSliderHeader("Crosshair Opacity", "$initOpPct%")
+        crosshairOpacityLabel = opVal
+        val opSeek = styledSeekBar(
+            maxVal = 100 - 30,
+            initialVal = initOpPct - 30,
+        ).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val pct = progress + 30
+                    crosshairOpacityLabel?.text = "$pct%"
+                    if (fromUser && !isSyncingSliders) {
+                        val (s, o) = currentAimPair()
+                        callbacks?.onPreviewCrosshairAppearance(s, o)
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val opacity = ((sb?.progress ?: 55) + 30) / 100f
+                    callbacks?.onCommitCrosshairOpacity(opacity)
+                }
+            })
+        }
+        crosshairOpacitySeekBar = opSeek
+        slidersCard.addView(opHeader)
+        slidersCard.addView(opSeek)
+        container.addView(slidersCard)
+
+        container.addView(verticalSpacer(10f))
+
+        // Fine Position D-Pad Card (±2px nudges + Center Reset)
+        val dpadCard = buildInnerCard()
+        val (posHeader, posVal) = buildSliderHeader(
+            "Fine Position (±2px)",
+            "X ${cur.crosshairOffsetX}px • Y ${cur.crosshairOffsetY}px",
+        )
+        crosshairOffsetLabel = posVal
+        dpadCard.addView(posHeader)
+        dpadCard.addView(verticalSpacer(8f))
+
+        fun buildDpadButton(label: String, isAccent: Boolean = false, onClick: () -> Unit): TextView =
+            TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextColor(if (isAccent) COLOR_CYAN else COLOR_TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isAccent) 11f else 14f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                setPadding(dpToPx(6f), dpToPx(8f), dpToPx(6f), dpToPx(8f))
+                background = roundedChipDrawable(
+                    COLOR_INNER_BG,
+                    if (isAccent) COLOR_CYAN_BORDER else COLOR_BORDER,
+                    10f,
+                )
+                setOnClickListener { onClick() }
+            }
+
+        // Row 1: Up button centered
+        val upRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        upRow.addView(
+            buildDpadButton("↑") { callbacks?.onNudgeCrosshairOffset(0, -2) }.apply {
+                layoutParams = LinearLayout.LayoutParams(dpToPx(74f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            },
+        )
+        dpadCard.addView(upRow)
+        dpadCard.addView(verticalSpacer(5f))
+
+        // Row 2: Left | Center Reset | Right
+        val midRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        midRow.addView(
+            buildDpadButton("←") { callbacks?.onNudgeCrosshairOffset(-2, 0) }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dpToPx(5f)
+                }
+            },
+        )
+        midRow.addView(
+            buildDpadButton("Center", isAccent = true) { callbacks?.onResetCrosshairOffset() }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f)
+            },
+        )
+        midRow.addView(
+            buildDpadButton("→") { callbacks?.onNudgeCrosshairOffset(2, 0) }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dpToPx(5f)
+                }
+            },
+        )
+        dpadCard.addView(midRow)
+        dpadCard.addView(verticalSpacer(5f))
+
+        // Row 3: Down button centered
+        val downRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        downRow.addView(
+            buildDpadButton("↓") { callbacks?.onNudgeCrosshairOffset(0, 2) }.apply {
+                layoutParams = LinearLayout.LayoutParams(dpToPx(74f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            },
+        )
+        dpadCard.addView(downRow)
+
+        container.addView(dpadCard)
         return container
     }
 

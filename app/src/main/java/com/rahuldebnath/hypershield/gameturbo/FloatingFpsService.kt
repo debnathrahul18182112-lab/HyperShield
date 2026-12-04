@@ -32,7 +32,10 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.Display
@@ -47,12 +50,15 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.GameSessionRecord
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.SmartChargingMonitor
+import java.net.InetSocketAddress
+import java.net.Socket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,6 +95,9 @@ class FloatingFpsService : Service() {
     private var footerRightView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var hudSidebarController: HudSidebarController? = null
+    private var crosshairView: CrosshairOverlayView? = null
+    private var crosshairLayoutParams: WindowManager.LayoutParams? = null
+    private var isCrosshairAdded = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val choreographer: Choreographer by lazy { Choreographer.getInstance() }
@@ -110,6 +119,14 @@ class FloatingFpsService : Service() {
     private var thermalAlertEnabled: Boolean = false
     private var thermalAlertThresholdC: Int = HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
     private var showLiveNetSpeed: Boolean = false
+    private var showLivePing: Boolean = false
+    private var crosshairEnabled: Boolean = false
+    private var crosshairStyle: CrosshairStyle = CrosshairStyle.DOT
+    private var crosshairColor: Int = HyperShieldSettingsState.DEFAULT_CROSSHAIR_COLOR
+    private var crosshairSizeDp: Int = HyperShieldSettingsState.DEFAULT_CROSSHAIR_SIZE_DP
+    private var crosshairOpacity: Float = HyperShieldSettingsState.DEFAULT_CROSSHAIR_OPACITY
+    private var crosshairOffsetX: Int = 0
+    private var crosshairOffsetY: Int = 0
     private var shizukuProMode: Boolean = false
     private var smartChargeAlarmEnabled: Boolean = false
     private var smartChargeTargetPercent: Int = HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
@@ -128,6 +145,11 @@ class FloatingFpsService : Service() {
     private var lastTrafficTxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
     private var lastTrafficSampleElapsedMs: Long = 0L
     private var latestNetSpeedText: String = "↓ 0 B/s"
+
+    // Real Live TCP Network Ping (ms) Engine
+    private var pingPollJob: Job? = null
+    @Volatile
+    private var latestPingMs: Int = PING_UNMEASURED
 
     // Dynamic Display Refresh Rate Sync (updated live via DisplayManager.DisplayListener)
     @Volatile
@@ -177,6 +199,7 @@ class FloatingFpsService : Service() {
             applyOverlayStyling()
             updateOverlayMetrics()
         }
+        updateCrosshairWindow()
         evaluateOverlayVisibility()
         hudSidebarController?.syncControlState(buildHudControlState())
     }
@@ -287,7 +310,7 @@ class FloatingFpsService : Service() {
     }
 
     private fun hasAnyOverlayEnabled(): Boolean =
-        alwaysShowNormalUse || autoSelectedGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly
+        alwaysShowNormalUse || autoSelectedGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly || crosshairEnabled
 
     private fun needsUsagePolling(): Boolean =
         autoSelectedGamesOnly ||
@@ -306,9 +329,17 @@ class FloatingFpsService : Service() {
         scale = activeScale,
         opacity = activeOpacity,
         showLiveNetSpeed = showLiveNetSpeed,
+        showLivePing = showLivePing,
         telemetryRefreshIntervalMs = telemetryRefreshIntervalMs,
         thermalAlertEnabled = thermalAlertEnabled,
         thermalAlertThresholdC = thermalAlertThresholdC,
+        crosshairEnabled = crosshairEnabled,
+        crosshairStyle = crosshairStyle,
+        crosshairColor = crosshairColor,
+        crosshairSizeDp = crosshairSizeDp,
+        crosshairOpacity = crosshairOpacity,
+        crosshairOffsetX = crosshairOffsetX,
+        crosshairOffsetY = crosshairOffsetY,
     )
 
     private val sidebarCallbacks = object : HudControlCallbacks {
@@ -429,6 +460,21 @@ class FloatingFpsService : Service() {
             persistAsync { preferences.setShowLiveNetSpeed(enabled) }
         }
 
+        override fun onToggleShowLivePing(enabled: Boolean) {
+            showLivePing = enabled
+            if (!enabled) {
+                stopPingPolling()
+            } else {
+                syncPingPollingState()
+            }
+            if (isOverlayAdded) {
+                applyOverlayStyling()
+                updateOverlayMetrics()
+            }
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setShowLivePing(enabled) }
+        }
+
         override fun onSelectTelemetryRefreshMs(intervalMs: Long) {
             telemetryRefreshIntervalMs = if (intervalMs in HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS) {
                 intervalMs
@@ -459,6 +505,81 @@ class FloatingFpsService : Service() {
             updateOverlayMetrics()
             hudSidebarController?.syncControlState(buildHudControlState())
             persistAsync { preferences.setThermalAlertThresholdC(thermalAlertThresholdC) }
+        }
+
+        override fun onToggleCrosshair(enabled: Boolean) {
+            crosshairEnabled = enabled
+            updateCrosshairWindow()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setCrosshairEnabled(enabled) }
+        }
+
+        override fun onSelectCrosshairStyle(style: CrosshairStyle) {
+            crosshairStyle = style
+            updateCrosshairWindow()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setCrosshairStyle(style) }
+        }
+
+        override fun onSelectCrosshairColor(colorInt: Int) {
+            crosshairColor = colorInt
+            updateCrosshairWindow()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setCrosshairColor(colorInt) }
+        }
+
+        override fun onPreviewCrosshairAppearance(sizeDp: Int, opacity: Float) {
+            crosshairSizeDp = sizeDp.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+                HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+            )
+            crosshairOpacity = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+            )
+            updateCrosshairWindow()
+        }
+
+        override fun onCommitCrosshairSizeDp(sizeDp: Int) {
+            crosshairSizeDp = sizeDp.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+                HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+            )
+            updateCrosshairWindow()
+            persistAsync { preferences.setCrosshairSizeDp(crosshairSizeDp) }
+        }
+
+        override fun onCommitCrosshairOpacity(opacity: Float) {
+            crosshairOpacity = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+            )
+            updateCrosshairWindow()
+            persistAsync { preferences.setCrosshairOpacity(crosshairOpacity) }
+        }
+
+        override fun onNudgeCrosshairOffset(dx: Int, dy: Int) {
+            crosshairOffsetX = (crosshairOffsetX + dx).coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+            crosshairOffsetY = (crosshairOffsetY + dy).coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+            updateCrosshairWindow()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            val savedX = crosshairOffsetX
+            val savedY = crosshairOffsetY
+            persistAsync { preferences.setCrosshairOffset(savedX, savedY) }
+        }
+
+        override fun onResetCrosshairOffset() {
+            crosshairOffsetX = 0
+            crosshairOffsetY = 0
+            updateCrosshairWindow()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setCrosshairOffset(0, 0) }
         }
     }
 
@@ -645,6 +766,46 @@ class FloatingFpsService : Service() {
             }
             showLiveNetSpeed = nextNet
         }
+        if (intent.hasExtra(EXTRA_SHOW_LIVE_PING)) {
+            val nextPing = intent.getBooleanExtra(EXTRA_SHOW_LIVE_PING, showLivePing)
+            if (!nextPing && showLivePing) {
+                stopPingPolling()
+            }
+            showLivePing = nextPing
+        }
+        if (intent.hasExtra(EXTRA_CROSSHAIR_ENABLED)) {
+            crosshairEnabled = intent.getBooleanExtra(EXTRA_CROSSHAIR_ENABLED, crosshairEnabled)
+        }
+        intent.getStringExtra(EXTRA_CROSSHAIR_STYLE)?.let {
+            crosshairStyle = CrosshairStyle.fromId(it)
+        }
+        if (intent.hasExtra(EXTRA_CROSSHAIR_COLOR)) {
+            crosshairColor = intent.getIntExtra(EXTRA_CROSSHAIR_COLOR, crosshairColor)
+        }
+        if (intent.hasExtra(EXTRA_CROSSHAIR_SIZE_DP)) {
+            crosshairSizeDp = intent.getIntExtra(EXTRA_CROSSHAIR_SIZE_DP, crosshairSizeDp).coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+                HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+            )
+        }
+        if (intent.hasExtra(EXTRA_CROSSHAIR_OPACITY)) {
+            crosshairOpacity = intent.getFloatExtra(EXTRA_CROSSHAIR_OPACITY, crosshairOpacity).coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+            )
+        }
+        if (intent.hasExtra(EXTRA_CROSSHAIR_OFFSET_X)) {
+            crosshairOffsetX = intent.getIntExtra(EXTRA_CROSSHAIR_OFFSET_X, crosshairOffsetX).coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+        }
+        if (intent.hasExtra(EXTRA_CROSSHAIR_OFFSET_Y)) {
+            crosshairOffsetY = intent.getIntExtra(EXTRA_CROSSHAIR_OFFSET_Y, crosshairOffsetY).coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+        }
         if (intent.hasExtra(EXTRA_SHIZUKU_PRO_MODE)) {
             val nextShizuku = intent.getBooleanExtra(EXTRA_SHIZUKU_PRO_MODE, shizukuProMode)
             if (nextShizuku != shizukuProMode) {
@@ -684,11 +845,14 @@ class FloatingFpsService : Service() {
         super.onConfigurationChanged(newConfig)
         hudSidebarController?.onConfigurationChanged()
         clampFpsPillToScreenBounds()
+        updateCrosshairWindow()
     }
 
     override fun onDestroy() {
         finishActiveGameSession()
+        stopPingPolling()
         stopShizukuPolling()
+        detachCrosshairOverlay()
         reloadJob?.cancel()
         serviceScope.cancel()
         stopFrameTracking()
@@ -772,6 +936,29 @@ class FloatingFpsService : Service() {
             resetTrafficCounters()
         }
         showLiveNetSpeed = state.showLiveNetSpeed
+        if (showLivePing && !state.showLivePing) {
+            stopPingPolling()
+        }
+        showLivePing = state.showLivePing
+        crosshairEnabled = state.crosshairEnabled
+        crosshairStyle = state.crosshairStyle
+        crosshairColor = state.crosshairColor
+        crosshairSizeDp = state.crosshairSizeDp.coerceIn(
+            HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+            HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+        )
+        crosshairOpacity = state.crosshairOpacity.coerceIn(
+            HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+            HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+        )
+        crosshairOffsetX = state.crosshairOffsetX.coerceIn(
+            -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+        )
+        crosshairOffsetY = state.crosshairOffsetY.coerceIn(
+            -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+        )
         if (shizukuProMode && !state.shizukuProMode) {
             stopShizukuPolling()
         }
@@ -809,6 +996,7 @@ class FloatingFpsService : Service() {
             applyOverlayStyling()
             updateOverlayMetrics()
         }
+        updateCrosshairWindow()
         evaluateOverlayVisibility()
         hudSidebarController?.syncControlState(buildHudControlState())
 
@@ -1278,7 +1466,7 @@ class FloatingFpsService : Service() {
                 unitSp = 10f * activeScale
                 rightStatSp = 10.5f * activeScale
                 footerSp = 9.5f * activeScale
-                showFooter = false
+                showFooter = showLivePing || showLiveNetSpeed
             }
             FpsOverlayPreset.MEDIUM -> {
                 fpsNumSp = 25f * activeScale
@@ -1368,6 +1556,7 @@ class FloatingFpsService : Service() {
         }
 
         hudSidebarController?.setVisible(showEdgeHandle)
+        updateCrosshairWindow()
 
         val needsLiveMetrics = showFpsPill ||
             (showEdgeHandle && hudSidebarController?.isPanelOpen == true) ||
@@ -1375,9 +1564,137 @@ class FloatingFpsService : Service() {
         if (needsLiveMetrics) {
             startFrameTracking()
             syncShizukuPollingState()
+            syncPingPollingState()
         } else {
+            stopPingPolling()
             stopShizukuPolling()
             stopFrameTracking()
+        }
+    }
+
+    private fun updateCrosshairWindow() {
+        if (!crosshairEnabled || !Settings.canDrawOverlays(this)) {
+            detachCrosshairOverlay()
+            return
+        }
+
+        val view = crosshairView ?: CrosshairOverlayView(this).also { crosshairView = it }
+        view.updateConfig(
+            style = crosshairStyle,
+            color = crosshairColor,
+            sizeDp = crosshairSizeDp,
+            opacity = crosshairOpacity,
+        )
+        val sizePx = view.desiredPixelSize()
+
+        if (!isCrosshairAdded) {
+            val params = WindowManager.LayoutParams(
+                sizePx,
+                sizePx,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.CENTER
+                x = crosshairOffsetX
+                y = crosshairOffsetY
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            crosshairLayoutParams = params
+            try {
+                windowManager.addView(view, params)
+                isCrosshairAdded = true
+            } catch (_: Exception) {
+                isCrosshairAdded = false
+                crosshairView = null
+                crosshairLayoutParams = null
+            }
+        } else {
+            val lp = crosshairLayoutParams ?: return
+            lp.width = sizePx
+            lp.height = sizePx
+            lp.gravity = Gravity.CENTER
+            lp.x = crosshairOffsetX
+            lp.y = crosshairOffsetY
+            try {
+                windowManager.updateViewLayout(view, lp)
+            } catch (_: Exception) {
+                // Ignore if detached
+            }
+        }
+    }
+
+    private fun detachCrosshairOverlay() {
+        if (isCrosshairAdded) {
+            crosshairView?.let { view ->
+                try {
+                    windowManager.removeView(view)
+                } catch (_: Exception) {
+                    // Already detached
+                }
+            }
+            isCrosshairAdded = false
+        }
+        crosshairView = null
+        crosshairLayoutParams = null
+    }
+
+    private fun syncPingPollingState() {
+        val shouldPoll = showLivePing && isChoreographerActive && isFpsPillCurrentlyVisible()
+        if (!shouldPoll) {
+            stopPingPolling()
+            return
+        }
+        if (pingPollJob?.isActive == true) return
+
+        pingPollJob = serviceScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (!showLivePing || !isChoreographerActive) break
+                val rttMs = measureRealTcpPingMs()
+                latestPingMs = rttMs
+                withContext(Dispatchers.Main.immediate) {
+                    if (isChoreographerActive && isOverlayAdded) {
+                        updateOverlayMetrics(currentDisplayRefreshHz)
+                    }
+                }
+                delay(PING_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopPingPolling() {
+        pingPollJob?.cancel()
+        pingPollJob = null
+        latestPingMs = PING_UNMEASURED
+    }
+
+    private fun measureRealTcpPingMs(): Int {
+        measureTcpEndpoint("1.1.1.1", 443)?.let { return it }
+        measureTcpEndpoint("8.8.8.8", 53)?.let { return it }
+        return PING_OFFLINE
+    }
+
+    private fun measureTcpEndpoint(host: String, port: Int): Int? {
+        var socket: Socket? = null
+        return try {
+            socket = Socket()
+            val startElapsed = SystemClock.elapsedRealtime()
+            socket.connect(InetSocketAddress(host, port), PING_TIMEOUT_MS)
+            val elapsed = (SystemClock.elapsedRealtime() - startElapsed).toInt().coerceAtLeast(1)
+            elapsed
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {
+                // Ignore close error
+            }
         }
     }
 
@@ -1833,11 +2150,19 @@ class FloatingFpsService : Service() {
             tempTv.setTextColor(if (thermalTriggered) COLOR_RED else COLOR_TEMP_GOLD)
 
             footerL.text = "$sourceTag • ${activeHz}Hz • 1% $displayOnePercentLow"
-            if (showLiveNetSpeed) {
+            if (showLiveNetSpeed && showLivePing) {
                 footerR.visibility = View.VISIBLE
+                footerR.text = buildNetAndPingSpannable(latestNetSpeedText, latestPingMs)
+            } else if (showLivePing) {
+                footerR.visibility = View.VISIBLE
+                footerR.text = buildPingOnlySpannable(latestPingMs)
+            } else if (showLiveNetSpeed) {
+                footerR.visibility = View.VISIBLE
+                footerR.setTextColor(COLOR_TEXT_MUTED)
                 footerR.text = latestNetSpeedText
             } else if (activePreset == FpsOverlayPreset.LARGE) {
                 footerR.visibility = View.VISIBLE
+                footerR.setTextColor(COLOR_TEXT_MUTED)
                 footerR.text = if (displayJankCount > 0) {
                     "Jank $displayJankCount"
                 } else {
@@ -1853,6 +2178,44 @@ class FloatingFpsService : Service() {
         }
 
         hudSidebarController?.updateLiveMetrics(clampedFps, activeHz, tempC, latestNetSpeedText)
+    }
+
+    private fun resolvePingTextAndColor(pingMs: Int): Pair<String, Int> = when {
+        pingMs == PING_OFFLINE -> "Offline" to COLOR_RED
+        pingMs < 0 -> "-- ms" to COLOR_TEXT_MUTED
+        pingMs < 60 -> "$pingMs ms" to COLOR_EMERALD
+        pingMs <= 120 -> "$pingMs ms" to COLOR_AMBER
+        else -> "$pingMs ms" to COLOR_RED
+    }
+
+    private fun buildPingOnlySpannable(pingMs: Int): CharSequence {
+        val (pingText, pingColor) = resolvePingTextAndColor(pingMs)
+        return SpannableStringBuilder(pingText).apply {
+            setSpan(ForegroundColorSpan(pingColor), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun buildNetAndPingSpannable(netText: String, pingMs: Int): CharSequence {
+        val (pingText, pingColor) = resolvePingTextAndColor(pingMs)
+        val builder = SpannableStringBuilder()
+        val netStart = 0
+        builder.append(netText)
+        builder.append(" • ")
+        builder.setSpan(
+            ForegroundColorSpan(COLOR_TEXT_MUTED),
+            netStart,
+            builder.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        val pingStart = builder.length
+        builder.append(pingText)
+        builder.setSpan(
+            ForegroundColorSpan(pingColor),
+            pingStart,
+            builder.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        return builder
     }
 
     private fun resetTrafficCounters() {
@@ -1967,6 +2330,10 @@ class FloatingFpsService : Service() {
         private const val RESPONSIVE_HUD_UPDATE_MS = 400L
         private const val SHIZUKU_POLL_INTERVAL_MS = 1_000L
         private const val SHIZUKU_STALE_TIMEOUT_MS = 3_000L
+        private const val PING_POLL_INTERVAL_MS = 2_500L
+        private const val PING_TIMEOUT_MS = 1_500
+        private const val PING_UNMEASURED = -2
+        private const val PING_OFFLINE = -1
         private const val THERMAL_VIBRATION_COOLDOWN_MS = 60_000L
 
         const val ACTION_UPDATE = "com.rahuldebnath.hypershield.fps.ACTION_UPDATE"
@@ -1989,6 +2356,14 @@ class FloatingFpsService : Service() {
         const val EXTRA_THERMAL_ALERT_ENABLED = "extra_thermal_alert_enabled"
         const val EXTRA_THERMAL_THRESHOLD_C = "extra_thermal_threshold_c"
         const val EXTRA_SHOW_LIVE_NET_SPEED = "extra_show_live_net_speed"
+        const val EXTRA_SHOW_LIVE_PING = "extra_show_live_ping"
+        const val EXTRA_CROSSHAIR_ENABLED = "extra_crosshair_enabled"
+        const val EXTRA_CROSSHAIR_STYLE = "extra_crosshair_style"
+        const val EXTRA_CROSSHAIR_COLOR = "extra_crosshair_color"
+        const val EXTRA_CROSSHAIR_SIZE_DP = "extra_crosshair_size_dp"
+        const val EXTRA_CROSSHAIR_OPACITY = "extra_crosshair_opacity"
+        const val EXTRA_CROSSHAIR_OFFSET_X = "extra_crosshair_offset_x"
+        const val EXTRA_CROSSHAIR_OFFSET_Y = "extra_crosshair_offset_y"
         const val EXTRA_SHIZUKU_PRO_MODE = "extra_shizuku_pro_mode"
         const val EXTRA_SMART_CHARGE_ENABLED = "extra_smart_charge_enabled"
         const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
@@ -2045,6 +2420,14 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_THERMAL_ALERT_ENABLED, state.thermalAlertEnabled)
                 putExtra(EXTRA_THERMAL_THRESHOLD_C, state.thermalAlertThresholdC)
                 putExtra(EXTRA_SHOW_LIVE_NET_SPEED, state.showLiveNetSpeed)
+                putExtra(EXTRA_SHOW_LIVE_PING, state.showLivePing)
+                putExtra(EXTRA_CROSSHAIR_ENABLED, state.crosshairEnabled)
+                putExtra(EXTRA_CROSSHAIR_STYLE, state.crosshairStyle.id)
+                putExtra(EXTRA_CROSSHAIR_COLOR, state.crosshairColor)
+                putExtra(EXTRA_CROSSHAIR_SIZE_DP, state.crosshairSizeDp)
+                putExtra(EXTRA_CROSSHAIR_OPACITY, state.crosshairOpacity)
+                putExtra(EXTRA_CROSSHAIR_OFFSET_X, state.crosshairOffsetX)
+                putExtra(EXTRA_CROSSHAIR_OFFSET_Y, state.crosshairOffsetY)
                 putExtra(EXTRA_SHIZUKU_PRO_MODE, state.shizukuProMode)
                 putExtra(EXTRA_SMART_CHARGE_ENABLED, state.smartChargeAlarmEnabled)
                 putExtra(EXTRA_SMART_CHARGE_TARGET, state.smartChargeTargetPercent)

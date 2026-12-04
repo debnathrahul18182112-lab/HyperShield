@@ -133,6 +133,8 @@ fun FpsTurboTab(
     onToggleThermalAlert: (Boolean) -> Unit,
     onSelectThermalThresholdC: (Int) -> Unit,
     onToggleLiveNetSpeed: (Boolean) -> Unit,
+    onToggleLivePing: (Boolean) -> Unit,
+    onToggleCrosshair: (Boolean) -> Unit,
     onToggleShizukuProMode: (Boolean) -> Unit,
     onClearGameSessions: () -> Unit,
     onAddGame: (String) -> Unit,
@@ -741,6 +743,40 @@ fun FpsTurboTab(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("fps_net_speed_switch"),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Real Live Ping (ms) & Touch-Through Gaming Crosshair Toggle Pills
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactPillToggleTile(
+                        label = "Live Ping (ms)",
+                        enabled = settings.showLivePing,
+                        onClick = { onToggleLivePing(!settings.showLivePing) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fps_live_ping_switch"),
+                    )
+                    CompactPillToggleTile(
+                        label = "Crosshair",
+                        enabled = settings.crosshairEnabled,
+                        onClick = {
+                            val next = !settings.crosshairEnabled
+                            if (next && !HardwareTelemetry.hasOverlayPermission(context)) {
+                                localPermissionHint = "Grant 'Display over other apps' permission to enable the Floating Crosshair."
+                                SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                            } else {
+                                localPermissionHint = null
+                                onToggleCrosshair(next)
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fps_crosshair_switch"),
                     )
                 }
 

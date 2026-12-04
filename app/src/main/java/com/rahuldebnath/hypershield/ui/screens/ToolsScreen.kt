@@ -24,14 +24,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.rahuldebnath.hypershield.data.FpsOverlayPreset
-import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.AuditedAppEntry
-import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.InstalledAppEntry
-import com.rahuldebnath.hypershield.ui.PermissionSnapshot
 import com.rahuldebnath.hypershield.ui.screens.tools.AppManagerTab
-import com.rahuldebnath.hypershield.ui.screens.tools.FpsTurboTab
 import com.rahuldebnath.hypershield.ui.screens.tools.PermissionAuditTab
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
@@ -40,7 +35,6 @@ import com.rahuldebnath.hypershield.ui.theme.ObsidianCard
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
 enum class ToolsSubTab(val label: String) {
-    FPS_TURBO("FPS Turbo"),
     PERMS("Perms"),
     APPS("Apps"),
 }
@@ -49,43 +43,11 @@ enum class ToolsSubTab(val label: String) {
 fun ToolsScreen(
     selectedTab: ToolsSubTab,
     onSelectTab: (ToolsSubTab) -> Unit,
-    settings: HyperShieldSettingsState,
-    permissions: PermissionSnapshot,
-    deviceInfo: DeviceHardwareInfo,
-    isFpsServiceRunning: Boolean,
-    fpsOverlayNotice: String?,
-    onDismissOverlayNotice: () -> Unit,
-    launcherApps: List<InstalledAppEntry>,
     allInstalledApps: List<InstalledAppEntry>,
     isLoadingApps: Boolean,
     showSystemApps: Boolean,
     auditedApps: List<AuditedAppEntry>,
     isAuditingPermissions: Boolean,
-    onToggleAlwaysShow: (Boolean) -> Unit,
-    onToggleAutoGamesOnly: (Boolean) -> Unit,
-    onToggleSidebarAlwaysShow: (Boolean) -> Unit,
-    onToggleSidebarAutoGamesOnly: (Boolean) -> Unit,
-    onSelectPreset: (FpsOverlayPreset) -> Unit,
-    onPreviewOverlayAppearance: (widthDp: Int, heightDp: Int, scale: Float, opacity: Float) -> Unit,
-    onChangeWidthDp: (Int) -> Unit,
-    onChangeHeightDp: (Int) -> Unit,
-    onChangeScale: (Float) -> Unit,
-    onChangeOpacity: (Float) -> Unit,
-    onPreviewEdgeHandleAppearance: (widthDp: Int, heightDp: Int, opacity: Float) -> Unit,
-    onChangeEdgeHandleWidthDp: (Int) -> Unit,
-    onChangeEdgeHandleHeightDp: (Int) -> Unit,
-    onChangeEdgeHandleOpacity: (Float) -> Unit,
-    onToggleLockHudPosition: (Boolean) -> Unit,
-    onSelectTelemetryRefreshMs: (Long) -> Unit,
-    onToggleThermalAlert: (Boolean) -> Unit,
-    onSelectThermalThresholdC: (Int) -> Unit,
-    onToggleLiveNetSpeed: (Boolean) -> Unit,
-    onToggleShizukuProMode: (Boolean) -> Unit,
-    onClearGameSessions: () -> Unit,
-    onAddGame: (String) -> Unit,
-    onRemoveGame: (String) -> Unit,
-    onToggleAutoFpsGame: (String, Boolean) -> Unit,
-    onRefreshPermissions: () -> Unit,
     onRefreshAudit: () -> Unit,
     onToggleShowSystemApps: (Boolean) -> Unit,
     onRefreshApps: () -> Unit,
@@ -96,7 +58,7 @@ fun ToolsScreen(
             .fillMaxSize()
             .background(ObsidianBg),
     ) {
-        // Sleek Segmented Pill Sub-Tab Bar matching reference design
+        // Sleek 2-Pill Segmented Sub-Tab Bar (Perms | Apps)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -137,40 +99,6 @@ fun ToolsScreen(
         }
 
         when (selectedTab) {
-            ToolsSubTab.FPS_TURBO -> FpsTurboTab(
-                settings = settings,
-                permissions = permissions,
-                deviceInfo = deviceInfo,
-                isFpsServiceRunning = isFpsServiceRunning,
-                overlayNotice = fpsOverlayNotice,
-                onDismissOverlayNotice = onDismissOverlayNotice,
-                launcherApps = launcherApps,
-                onToggleAlwaysShow = onToggleAlwaysShow,
-                onToggleAutoGamesOnly = onToggleAutoGamesOnly,
-                onToggleSidebarAlwaysShow = onToggleSidebarAlwaysShow,
-                onToggleSidebarAutoGamesOnly = onToggleSidebarAutoGamesOnly,
-                onSelectPreset = onSelectPreset,
-                onPreviewOverlayAppearance = onPreviewOverlayAppearance,
-                onChangeWidthDp = onChangeWidthDp,
-                onChangeHeightDp = onChangeHeightDp,
-                onChangeScale = onChangeScale,
-                onChangeOpacity = onChangeOpacity,
-                onPreviewEdgeHandleAppearance = onPreviewEdgeHandleAppearance,
-                onChangeEdgeHandleWidthDp = onChangeEdgeHandleWidthDp,
-                onChangeEdgeHandleHeightDp = onChangeEdgeHandleHeightDp,
-                onChangeEdgeHandleOpacity = onChangeEdgeHandleOpacity,
-                onToggleLockHudPosition = onToggleLockHudPosition,
-                onSelectTelemetryRefreshMs = onSelectTelemetryRefreshMs,
-                onToggleThermalAlert = onToggleThermalAlert,
-                onSelectThermalThresholdC = onSelectThermalThresholdC,
-                onToggleLiveNetSpeed = onToggleLiveNetSpeed,
-                onToggleShizukuProMode = onToggleShizukuProMode,
-                onClearGameSessions = onClearGameSessions,
-                onAddGame = onAddGame,
-                onRemoveGame = onRemoveGame,
-                onToggleAutoFpsGame = onToggleAutoFpsGame,
-                onRefreshPermissions = onRefreshPermissions,
-            )
             ToolsSubTab.PERMS -> PermissionAuditTab(
                 auditedApps = auditedApps,
                 isAuditing = isAuditingPermissions,

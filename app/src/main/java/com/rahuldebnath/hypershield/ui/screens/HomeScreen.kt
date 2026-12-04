@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
@@ -109,6 +110,7 @@ fun HomeScreen(
     armedGamesCount: Int = 0,
     onOptimizeClick: () -> Unit,
     onQuickToolClick: (QuickToolDestination) -> Unit,
+    onPinFpsTurboShortcut: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scoreColor = when {
@@ -186,11 +188,11 @@ fun HomeScreen(
             testTag = "quick_tool_app_manager",
         ),
         QuickToolTileData(
-            title = "Floating FPS HUD",
+            title = "FPS Turbo",
             subtitle = if (armedGamesCount > 0) {
                 "$armedGamesCount game${if (armedGamesCount == 1) "" else "s"} armed"
             } else {
-                "${deviceInfo.refreshRateHz}Hz Display HUD"
+                "${deviceInfo.refreshRateHz}Hz Game HUD"
             },
             subtitleColor = HyperCyan,
             icon = Icons.Rounded.Speed,
@@ -318,6 +320,11 @@ fun HomeScreen(
                             QuickToolCard(
                                 data = tile,
                                 onClick = { onQuickToolClick(tile.destination) },
+                                onPinShortcut = if (tile.destination == QuickToolDestination.FLOATING_FPS) {
+                                    onPinFpsTurboShortcut
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -447,6 +454,7 @@ private fun SecurityScoreRing(
 private fun QuickToolCard(
     data: QuickToolTileData,
     onClick: () -> Unit,
+    onPinShortcut: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -464,19 +472,55 @@ private fun QuickToolCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(data.accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = data.icon,
-                    contentDescription = data.title,
-                    tint = data.accent,
-                    modifier = Modifier.size(21.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(data.accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = data.icon,
+                        contentDescription = data.title,
+                        tint = data.accent,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                if (onPinShortcut != null) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onPinShortcut)
+                            .testTag("home_pin_fps_turbo_button"),
+                        shape = RoundedCornerShape(50),
+                        color = HyperCyan.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.45f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddToHomeScreen,
+                                contentDescription = "Add FPS Turbo to Home Screen",
+                                tint = HyperCyan,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "Pin",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HyperCyan,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(

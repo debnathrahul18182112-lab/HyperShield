@@ -1,25 +1,46 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.ui.HyperShieldApp
 import com.rahuldebnath.hypershield.ui.theme.HyperShieldTheme
 
 class MainActivity : ComponentActivity() {
+
+    private var requestedRoute by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedRoute = intent?.getStringExtra(ShortcutHelper.EXTRA_OPEN_ROUTE)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
             HyperShieldTheme {
-                HyperShieldApp()
+                HyperShieldApp(
+                    requestedRoute = requestedRoute,
+                    onRouteHandled = { requestedRoute = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val routeExtra = intent.getStringExtra(ShortcutHelper.EXTRA_OPEN_ROUTE)
+        if (!routeExtra.isNullOrBlank()) {
+            requestedRoute = routeExtra
         }
     }
 }

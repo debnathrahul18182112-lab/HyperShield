@@ -36,6 +36,20 @@ enum class FpsOverlayPreset(
     }
 }
 
+enum class CrosshairStyle(
+    val id: String,
+    val label: String,
+) {
+    DOT("DOT", "Dot"),
+    PLUS("PLUS", "Plus"),
+    CIRCLE("CIRCLE", "Circle"),
+    X("X", "X");
+
+    companion object {
+        fun fromId(id: String?): CrosshairStyle = entries.firstOrNull { it.id == id } ?: DOT
+    }
+}
+
 data class GameSessionRecord(
     val id: String,
     val packageName: String,
@@ -67,6 +81,14 @@ data class HyperShieldSettingsState(
     val thermalAlertEnabled: Boolean = false,
     val thermalAlertThresholdC: Int = DEFAULT_THERMAL_THRESHOLD_C,
     val showLiveNetSpeed: Boolean = false,
+    val showLivePing: Boolean = false,
+    val crosshairEnabled: Boolean = false,
+    val crosshairStyle: CrosshairStyle = CrosshairStyle.DOT,
+    val crosshairColor: Int = DEFAULT_CROSSHAIR_COLOR,
+    val crosshairSizeDp: Int = DEFAULT_CROSSHAIR_SIZE_DP,
+    val crosshairOpacity: Float = DEFAULT_CROSSHAIR_OPACITY,
+    val crosshairOffsetX: Int = 0,
+    val crosshairOffsetY: Int = 0,
     val shizukuProMode: Boolean = false,
     val smartChargeAlarmEnabled: Boolean = false,
     val smartChargeTargetPercent: Int = DEFAULT_SMART_CHARGE_TARGET_PERCENT,
@@ -77,7 +99,7 @@ data class HyperShieldSettingsState(
     val gameSessions: List<GameSessionRecord> = emptyList(),
 ) {
     val hasAnyOverlayEnabled: Boolean
-        get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly
+        get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly || crosshairEnabled
 
     companion object {
         const val MIN_OVERLAY_WIDTH_DP = 130
@@ -117,6 +139,25 @@ data class HyperShieldSettingsState(
 
         const val MAX_SAVED_GAME_SESSIONS = 15
         const val MAX_SESSION_GRAPH_POINTS = 40
+
+        const val MIN_CROSSHAIR_SIZE_DP = 12
+        const val MAX_CROSSHAIR_SIZE_DP = 48
+        const val DEFAULT_CROSSHAIR_SIZE_DP = 24
+
+        const val MIN_CROSSHAIR_OPACITY = 0.30f
+        const val MAX_CROSSHAIR_OPACITY = 1.0f
+        const val DEFAULT_CROSSHAIR_OPACITY = 0.85f
+
+        const val MAX_CROSSHAIR_OFFSET_PX = 240
+        const val DEFAULT_CROSSHAIR_COLOR = 0xFF00E5FF.toInt()
+        val CROSSHAIR_COLOR_SWATCHES = listOf(
+            0xFF00E5FF.toInt(), // Cyan
+            0xFF22C55E.toInt(), // Neon Green
+            0xFFEF4444.toInt(), // Red
+            0xFFFACC15.toInt(), // Yellow
+            0xFFFFFFFF.toInt(), // White
+            0xFFE879F9.toInt(), // Magenta
+        )
     }
 }
 
@@ -141,6 +182,14 @@ class HyperShieldPreferences(private val context: Context) {
         val THERMAL_ALERT_ENABLED = booleanPreferencesKey("thermal_alert_enabled")
         val THERMAL_ALERT_THRESHOLD_C = intPreferencesKey("thermal_alert_threshold_c")
         val SHOW_LIVE_NET_SPEED = booleanPreferencesKey("show_live_net_speed")
+        val SHOW_LIVE_PING = booleanPreferencesKey("show_live_ping")
+        val CROSSHAIR_ENABLED = booleanPreferencesKey("crosshair_enabled")
+        val CROSSHAIR_STYLE = stringPreferencesKey("crosshair_style")
+        val CROSSHAIR_COLOR = intPreferencesKey("crosshair_color")
+        val CROSSHAIR_SIZE_DP = intPreferencesKey("crosshair_size_dp")
+        val CROSSHAIR_OPACITY = floatPreferencesKey("crosshair_opacity")
+        val CROSSHAIR_OFFSET_X = intPreferencesKey("crosshair_offset_x")
+        val CROSSHAIR_OFFSET_Y = intPreferencesKey("crosshair_offset_y")
         val SHIZUKU_PRO_MODE = booleanPreferencesKey("shizuku_pro_mode")
         val SMART_CHARGE_ALARM_ENABLED = booleanPreferencesKey("smart_charge_alarm_enabled")
         val SMART_CHARGE_TARGET_PERCENT = intPreferencesKey("smart_charge_target_percent")
@@ -233,6 +282,32 @@ class HyperShieldPreferences(private val context: Context) {
                 HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
             },
             showLiveNetSpeed = prefs[Keys.SHOW_LIVE_NET_SPEED] ?: false,
+            showLivePing = prefs[Keys.SHOW_LIVE_PING] ?: false,
+            crosshairEnabled = prefs[Keys.CROSSHAIR_ENABLED] ?: false,
+            crosshairStyle = CrosshairStyle.fromId(prefs[Keys.CROSSHAIR_STYLE]),
+            crosshairColor = prefs[Keys.CROSSHAIR_COLOR] ?: HyperShieldSettingsState.DEFAULT_CROSSHAIR_COLOR,
+            crosshairSizeDp = (prefs[Keys.CROSSHAIR_SIZE_DP]
+                ?: HyperShieldSettingsState.DEFAULT_CROSSHAIR_SIZE_DP)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+                    HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+                ),
+            crosshairOpacity = (prefs[Keys.CROSSHAIR_OPACITY]
+                ?: HyperShieldSettingsState.DEFAULT_CROSSHAIR_OPACITY)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+                    HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+                ),
+            crosshairOffsetX = (prefs[Keys.CROSSHAIR_OFFSET_X] ?: 0)
+                .coerceIn(
+                    -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                    HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                ),
+            crosshairOffsetY = (prefs[Keys.CROSSHAIR_OFFSET_Y] ?: 0)
+                .coerceIn(
+                    -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                    HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                ),
             shizukuProMode = prefs[Keys.SHIZUKU_PRO_MODE] ?: false,
             smartChargeAlarmEnabled = prefs[Keys.SMART_CHARGE_ALARM_ENABLED] ?: false,
             smartChargeTargetPercent = if (storedChargeTarget in HyperShieldSettingsState.SMART_CHARGE_TARGET_OPTIONS) {
@@ -371,6 +446,53 @@ class HyperShieldPreferences(private val context: Context) {
 
     suspend fun setShowLiveNetSpeed(enabled: Boolean) {
         context.hyperShieldDataStore.edit { it[Keys.SHOW_LIVE_NET_SPEED] = enabled }
+    }
+
+    suspend fun setShowLivePing(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.SHOW_LIVE_PING] = enabled }
+    }
+
+    suspend fun setCrosshairEnabled(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { it[Keys.CROSSHAIR_ENABLED] = enabled }
+    }
+
+    suspend fun setCrosshairStyle(style: CrosshairStyle) {
+        context.hyperShieldDataStore.edit { it[Keys.CROSSHAIR_STYLE] = style.id }
+    }
+
+    suspend fun setCrosshairColor(colorInt: Int) {
+        context.hyperShieldDataStore.edit { it[Keys.CROSSHAIR_COLOR] = colorInt }
+    }
+
+    suspend fun setCrosshairSizeDp(sizeDp: Int) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.CROSSHAIR_SIZE_DP] = sizeDp.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+                HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+            )
+        }
+    }
+
+    suspend fun setCrosshairOpacity(opacity: Float) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.CROSSHAIR_OPACITY] = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+            )
+        }
+    }
+
+    suspend fun setCrosshairOffset(offsetX: Int, offsetY: Int) {
+        context.hyperShieldDataStore.edit {
+            it[Keys.CROSSHAIR_OFFSET_X] = offsetX.coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+            it[Keys.CROSSHAIR_OFFSET_Y] = offsetY.coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+        }
     }
 
     suspend fun setShizukuProMode(enabled: Boolean) {
