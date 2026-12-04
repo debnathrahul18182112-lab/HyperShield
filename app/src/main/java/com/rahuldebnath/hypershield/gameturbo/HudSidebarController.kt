@@ -5,14 +5,17 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -20,24 +23,64 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+data class HudControlState(
+    val isFpsPillVisible: Boolean = false,
+    val lockHudPosition: Boolean = false,
+    val preset: FpsOverlayPreset = FpsOverlayPreset.MINI,
+    val widthDp: Int = HyperShieldSettingsState.DEFAULT_OVERLAY_WIDTH_DP,
+    val heightDp: Int = HyperShieldSettingsState.DEFAULT_OVERLAY_HEIGHT_DP,
+    val scale: Float = 1.0f,
+    val opacity: Float = 0.88f,
+    val showLiveNetSpeed: Boolean = false,
+    val telemetryRefreshIntervalMs: Long = HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS,
+    val thermalAlertEnabled: Boolean = false,
+    val thermalAlertThresholdC: Int = HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C,
+)
+
+interface HudControlCallbacks {
+    fun onToggleFpsPillMidGame(enable: Boolean)
+    fun onToggleLockHudPosition(locked: Boolean)
+    fun onSelectPreset(preset: FpsOverlayPreset)
+    fun onPreviewSizeAppearance(widthDp: Int, heightDp: Int, scale: Float, opacity: Float)
+    fun onCommitWidthDp(widthDp: Int)
+    fun onCommitHeightDp(heightDp: Int)
+    fun onCommitScale(scale: Float)
+    fun onCommitOpacity(opacity: Float)
+    fun onToggleShowLiveNetSpeed(enabled: Boolean)
+    fun onSelectTelemetryRefreshMs(intervalMs: Long)
+    fun onToggleThermalAlert(enabled: Boolean)
+    fun onSelectThermalThresholdC(thresholdC: Int)
+}
+
 /**
  * Manages the Left-Edge Glowing Cyan Handle overlay (with a generous 24dp touch hitbox)
- * and the tap-to-open Dark Obsidian "HyperShield HUD" floating sidebar panel.
+ * and the tap-to-open Dark Obsidian 3-Tab "HyperShield HUD" floating game sidebar
+ * (Quick | Size | Alerts) with outside-tap dismiss and DataStore sync.
  */
 class HudSidebarController(
     private val context: Context,
     private val windowManager: WindowManager,
     private val activeGamePackageProvider: () -> String? = { null },
+    private val controlStateProvider: () -> HudControlState = { HudControlState() },
+    private val callbacks: HudControlCallbacks? = null,
     private val onPanelOpenChanged: (Boolean) -> Unit = {},
 ) {
+    private enum class SidebarTab {
+        QUICK,
+        SIZE,
+        ALERTS,
+    }
+
     private var handleContainerView: FrameLayout? = null
     private var handleBarView: View? = null
     private var handleBarDrawable: GradientDrawable? = null
@@ -50,17 +93,49 @@ class HudSidebarController(
 
     private var panelView: LinearLayout? = null
     private var panelParams: WindowManager.LayoutParams? = null
+    private var bodyScrollView: MaxHeightScrollView? = null
     private var isPanelAdded: Boolean = false
     private var lastPanelClosedElapsedMs: Long = 0L
+    private var activeTab: SidebarTab = SidebarTab.QUICK
+    private var isSyncingSliders: Boolean = false
 
+    // Segmented tab buttons + tab containers
+    private val tabButtons = mutableMapOf<SidebarTab, TextView>()
+    private val tabContainers = mutableMapOf<SidebarTab, LinearLayout>()
+
+    // Tab 1 (Quick) views
     private var panelFpsValueView: TextView? = null
     private var panelTempValueView: TextView? = null
+    private var panelNetValueView: TextView? = null
+    private var fpsPillToggleButton: TextView? = null
+    private var lockTouchToggleButton: TextView? = null
     private var dndToggleButton: TextView? = null
     private var brightnessLabelView: TextView? = null
     private var brightnessSeekBar: SeekBar? = null
+    private var volumeLabelView: TextView? = null
+    private var volumeSeekBar: SeekBar? = null
+
+    // Tab 2 (Size) views
+    private val presetButtons = mutableMapOf<FpsOverlayPreset, TextView>()
+    private var widthValueLabel: TextView? = null
+    private var widthSeekBar: SeekBar? = null
+    private var heightValueLabel: TextView? = null
+    private var heightSeekBar: SeekBar? = null
+    private var scaleValueLabel: TextView? = null
+    private var scaleSeekBar: SeekBar? = null
+    private var opacityValueLabel: TextView? = null
+    private var opacitySeekBar: SeekBar? = null
+
+    // Tab 3 (Alerts) views
+    private var netSpeedToggleButton: TextView? = null
+    private val refreshButtons = mutableMapOf<Long, TextView>()
+    private var thermalToggleButton: TextView? = null
+    private val thermalThresholdButtons = mutableMapOf<Int, TextView>()
 
     private var latestFps: Int = 0
+    private var latestRefreshHz: Int = 60
     private var latestTempC: Float = 0f
+    private var latestNetSpeed: String = "↓ 0 B/s"
 
     val isPanelOpen: Boolean
         get() = isPanelAdded
@@ -129,9 +204,11 @@ class HudSidebarController(
         }
     }
 
-    fun updateLiveMetrics(fps: Int, tempC: Float) {
+    fun updateLiveMetrics(fps: Int, refreshHz: Int, tempC: Float, netSpeedText: String) {
         latestFps = fps
+        latestRefreshHz = refreshHz
         latestTempC = tempC
+        latestNetSpeed = netSpeedText
         if (!isPanelAdded) return
 
         val fpsColor = when {
@@ -140,19 +217,137 @@ class HudSidebarController(
             else -> COLOR_RED
         }
         panelFpsValueView?.apply {
-            text = "$fps FPS"
+            text = "$fps/${refreshHz}Hz"
             setTextColor(fpsColor)
         }
+        val state = controlStateProvider()
         val tempColor = when {
+            state.thermalAlertEnabled && tempC >= state.thermalAlertThresholdC.toFloat() -> COLOR_RED
             tempC >= 42f -> COLOR_RED
             tempC >= 38f -> COLOR_AMBER
-            else -> COLOR_CYAN
+            else -> COLOR_GOLD
         }
         panelTempValueView?.apply {
             text = "%.1f°C".format(tempC)
             setTextColor(tempColor)
         }
+        panelNetValueView?.text = netSpeedText
         refreshDndButtonUi()
+    }
+
+    fun syncControlState(state: HudControlState = controlStateProvider()) {
+        if (!isPanelAdded) return
+
+        // Quick tab toggles
+        fpsPillToggleButton?.let { btn ->
+            if (state.isFpsPillVisible) {
+                btn.text = "FPS Pill: ON"
+                btn.setTextColor(COLOR_DARK_ON_ACCENT)
+                btn.background = roundedChipDrawable(COLOR_EMERALD, COLOR_EMERALD, 11f)
+            } else {
+                btn.text = "FPS Pill: OFF"
+                btn.setTextColor(COLOR_TEXT_SECONDARY)
+                btn.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+            }
+        }
+
+        lockTouchToggleButton?.let { btn ->
+            if (state.lockHudPosition) {
+                btn.text = "Lock Touch: ON"
+                btn.setTextColor(COLOR_DARK_ON_ACCENT)
+                btn.background = roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 11f)
+            } else {
+                btn.text = "Lock Touch: OFF"
+                btn.setTextColor(COLOR_TEXT_SECONDARY)
+                btn.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+            }
+        }
+
+        // Size tab presets & sliders
+        presetButtons.forEach { (preset, btn) ->
+            val selected = preset == state.preset
+            btn.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
+            btn.background = roundedChipDrawable(
+                if (selected) COLOR_CYAN else COLOR_INNER_BG,
+                if (selected) COLOR_CYAN else COLOR_BORDER,
+                10f,
+            )
+        }
+
+        isSyncingSliders = true
+        try {
+            val widthProgress = (state.widthDp - HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP)
+                .coerceIn(0, HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP - HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP)
+            widthSeekBar?.progress = widthProgress
+            widthValueLabel?.text = "${state.widthDp} dp"
+
+            val heightProgress = (state.heightDp - HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP)
+                .coerceIn(0, HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP - HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP)
+            heightSeekBar?.progress = heightProgress
+            heightValueLabel?.text = "${state.heightDp} dp"
+
+            val scalePercent = (state.scale * 100f).roundToInt().coerceIn(70, 135)
+            scaleSeekBar?.progress = scalePercent - 70
+            scaleValueLabel?.text = "$scalePercent%"
+
+            val opacityPercent = (state.opacity * 100f).roundToInt().coerceIn(40, 100)
+            opacitySeekBar?.progress = opacityPercent - 40
+            opacityValueLabel?.text = "$opacityPercent%"
+        } finally {
+            isSyncingSliders = false
+        }
+
+        // Alerts tab controls
+        netSpeedToggleButton?.let { btn ->
+            if (state.showLiveNetSpeed) {
+                btn.text = "Show Live Net Speed: ON"
+                btn.setTextColor(COLOR_DARK_ON_ACCENT)
+                btn.background = roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 11f)
+            } else {
+                btn.text = "Show Live Net Speed: OFF"
+                btn.setTextColor(COLOR_TEXT_PRIMARY)
+                btn.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+            }
+        }
+
+        refreshButtons.forEach { (intervalMs, btn) ->
+            val selected = intervalMs == state.telemetryRefreshIntervalMs
+            btn.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
+            btn.background = roundedChipDrawable(
+                if (selected) COLOR_CYAN else COLOR_INNER_BG,
+                if (selected) COLOR_CYAN else COLOR_BORDER,
+                10f,
+            )
+        }
+
+        thermalToggleButton?.let { btn ->
+            if (state.thermalAlertEnabled) {
+                btn.text = "Thermal Alert: ON"
+                btn.setTextColor(Color.WHITE)
+                btn.background = roundedChipDrawable(COLOR_RED, COLOR_RED, 11f)
+            } else {
+                btn.text = "Thermal Alert: OFF"
+                btn.setTextColor(COLOR_TEXT_PRIMARY)
+                btn.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+            }
+        }
+
+        thermalThresholdButtons.forEach { (tempC, btn) ->
+            val selected = tempC == state.thermalAlertThresholdC
+            val activeBg = if (state.thermalAlertEnabled) COLOR_RED else COLOR_AMBER
+            btn.setTextColor(
+                when {
+                    selected && state.thermalAlertEnabled -> Color.WHITE
+                    selected -> COLOR_DARK_ON_ACCENT
+                    else -> COLOR_TEXT_SECONDARY
+                },
+            )
+            btn.background = roundedChipDrawable(
+                if (selected) activeBg else COLOR_INNER_BG,
+                if (selected) activeBg else COLOR_BORDER,
+                10f,
+            )
+        }
     }
 
     fun onConfigurationChanged() {
@@ -174,6 +369,8 @@ class HudSidebarController(
         val panel = panelView
         val pLp = panelParams
         if (isPanelAdded && panel != null && pLp != null) {
+            bodyScrollView?.maxHeightPx = computeMaxBodyHeightPx()
+            bodyScrollView?.requestLayout()
             pLp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             pLp.x = dpToPx(12f)
             pLp.y = 0
@@ -338,9 +535,10 @@ class HudSidebarController(
         if (isPanelAdded) return
         if (!Settings.canDrawOverlays(context)) return
 
+        activeTab = SidebarTab.QUICK
         val panel = buildHudPanelView()
         val params = WindowManager.LayoutParams(
-            dpToPx(276f),
+            dpToPx(296f),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -364,7 +562,8 @@ class HudSidebarController(
             windowManager.addView(panel, params)
             isPanelAdded = true
             onPanelOpenChanged(true)
-            updateLiveMetrics(latestFps, latestTempC)
+            syncControlState()
+            updateLiveMetrics(latestFps, latestRefreshHz, latestTempC, latestNetSpeed)
         } catch (_: Exception) {
             isPanelAdded = false
             panelView = null
@@ -384,22 +583,49 @@ class HudSidebarController(
         lastPanelClosedElapsedMs = SystemClock.elapsedRealtime()
         panelView = null
         panelParams = null
+        bodyScrollView = null
+        tabButtons.clear()
+        tabContainers.clear()
+        presetButtons.clear()
+        refreshButtons.clear()
+        thermalThresholdButtons.clear()
         panelFpsValueView = null
         panelTempValueView = null
+        panelNetValueView = null
+        fpsPillToggleButton = null
+        lockTouchToggleButton = null
         dndToggleButton = null
         brightnessLabelView = null
         brightnessSeekBar = null
+        volumeLabelView = null
+        volumeSeekBar = null
+        widthValueLabel = null
+        widthSeekBar = null
+        heightValueLabel = null
+        heightSeekBar = null
+        scaleValueLabel = null
+        scaleSeekBar = null
+        opacityValueLabel = null
+        opacitySeekBar = null
+        netSpeedToggleButton = null
+        thermalToggleButton = null
         onPanelOpenChanged(false)
     }
 
     private fun buildHudPanelView(): LinearLayout {
+        tabButtons.clear()
+        tabContainers.clear()
+        presetButtons.clear()
+        refreshButtons.clear()
+        thermalThresholdButtons.clear()
+
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = dpToPx(16f)
+            val pad = dpToPx(14f)
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpToPx(24f).toFloat()
+                cornerRadius = dpToPx(22f).toFloat()
                 setColor(COLOR_PANEL_BG)
                 setStroke(dpToPx(1.5f), COLOR_CYAN_BORDER)
             }
@@ -413,7 +639,7 @@ class HudSidebarController(
             }
         }
 
-        // Header Row: "HyperShield HUD" + Close (✕)
+        // 1. Header Row: "HyperShield HUD" + Close (✕)
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -425,7 +651,7 @@ class HudSidebarController(
         val titleView = TextView(context).apply {
             text = "HyperShield HUD"
             setTextColor(COLOR_TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -433,9 +659,9 @@ class HudSidebarController(
             text = "✕"
             gravity = Gravity.CENTER
             setTextColor(COLOR_TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 14f)
-            val size = dpToPx(30f)
+            val size = dpToPx(28f)
             layoutParams = LinearLayout.LayoutParams(size, size)
             setOnClickListener { closePanel() }
         }
@@ -443,105 +669,245 @@ class HudSidebarController(
         headerRow.addView(closeButton)
         root.addView(headerRow)
 
-        root.addView(verticalSpacer(12f))
+        root.addView(verticalSpacer(10f))
 
-        // Two Live Metric Cards Side-by-Side: Display FPS & Battery Temp (°C)
-        val metricsRow = LinearLayout(context).apply {
+        // 2. Clean 3-Pill Segmented Tab Bar: [ Quick | Size | Alerts ]
+        val tabBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val pad = dpToPx(3f)
+            setPadding(pad, pad, pad, pad)
+            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val tabItems = listOf(
+            SidebarTab.QUICK to "Quick",
+            SidebarTab.SIZE to "Size",
+            SidebarTab.ALERTS to "Alerts",
+        )
+        tabItems.forEachIndexed { idx, (tab, label) ->
+            val btn = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                setPadding(dpToPx(6f), dpToPx(7f), dpToPx(6f), dpToPx(7f))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dpToPx(3f)
+                }
+                setOnClickListener { selectSidebarTab(tab) }
+            }
+            tabButtons[tab] = btn
+            tabBar.addView(btn)
+        }
+        root.addView(tabBar)
+
+        root.addView(verticalSpacer(10f))
+
+        // 3. Scrollable Max-Height Body Container hosting the 3 tab pages
+        val scroll = MaxHeightScrollView(context, computeMaxBodyHeightPx()).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        bodyScrollView = scroll
+
+        val bodyHost = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val quickTab = buildQuickTabContent()
+        val sizeTab = buildSizeTabContent()
+        val alertsTab = buildAlertsTabContent()
+
+        tabContainers[SidebarTab.QUICK] = quickTab
+        tabContainers[SidebarTab.SIZE] = sizeTab
+        tabContainers[SidebarTab.ALERTS] = alertsTab
+
+        bodyHost.addView(quickTab)
+        bodyHost.addView(sizeTab)
+        bodyHost.addView(alertsTab)
+
+        scroll.addView(bodyHost)
+        root.addView(scroll)
+
+        selectSidebarTab(activeTab)
+        return root
+    }
+
+    private fun selectSidebarTab(tab: SidebarTab) {
+        activeTab = tab
+        tabButtons.forEach { (t, btn) ->
+            val selected = t == tab
+            btn.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
+            btn.background = if (selected) {
+                roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 9f)
+            } else {
+                null
+            }
+        }
+        tabContainers.forEach { (t, container) ->
+            container.visibility = if (t == tab) View.VISIBLE else View.GONE
+        }
+        bodyScrollView?.scrollTo(0, 0)
+    }
+
+    // -------------------------------------------------------------------------
+    // TAB 1: QUICK (Live stats, FPS Pill & Lock Touch toggles, DND, Trim RAM, Brightness, Volume)
+    // -------------------------------------------------------------------------
+    private fun buildQuickTabContent(): LinearLayout {
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        // Compact 3-column Live Stats Row: Display FPS/Hz | Temp °C | Net Speed
+        val statsRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        val (fpsCard, fpsValueTv) = buildMetricCard("DISPLAY FPS / Hz", "$latestFps FPS", COLOR_EMERALD)
-        val (tempCard, tempValueTv) = buildMetricCard("BATTERY TEMP", "%.1f°C".format(latestTempC), COLOR_CYAN)
+        val (fpsCard, fpsValueTv) = buildCompactMetricCard("FPS/Hz", "$latestFps/${latestRefreshHz}Hz", COLOR_EMERALD)
+        val (tempCard, tempValueTv) = buildCompactMetricCard("TEMP", "%.1f°C".format(latestTempC), COLOR_GOLD)
+        val (netCard, netValueTv) = buildCompactMetricCard("NET", latestNetSpeed, COLOR_CYAN)
         panelFpsValueView = fpsValueTv
         panelTempValueView = tempValueTv
+        panelNetValueView = netValueTv
 
         fpsCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dpToPx(6f)
+            marginEnd = dpToPx(4f)
         }
         tempCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dpToPx(6f)
+            marginStart = dpToPx(2f)
+            marginEnd = dpToPx(2f)
         }
-        metricsRow.addView(fpsCard)
-        metricsRow.addView(tempCard)
-        root.addView(metricsRow)
+        netCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dpToPx(4f)
+        }
+        statsRow.addView(fpsCard)
+        statsRow.addView(tempCard)
+        statsRow.addView(netCard)
+        container.addView(statsRow)
 
-        root.addView(verticalSpacer(12f))
+        container.addView(verticalSpacer(10f))
 
-        // DND Mode Toggle Button
-        val dndButton = TextView(context).apply {
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
-            val padV = dpToPx(11f)
-            val padH = dpToPx(12f)
-            setPadding(padH, padV, padH, padV)
+        // 2-column quick toggle pills: FPS Pill ON/OFF & Lock Touch-Through ON/OFF
+        val toggleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
-            setOnClickListener { handleDndToggle() }
         }
-        dndToggleButton = dndButton
+        val fpsPillBtn = buildPillActionButton(
+            text = "FPS Pill: ON",
+            onClick = {
+                val next = !controlStateProvider().isFpsPillVisible
+                callbacks?.onToggleFpsPillMidGame(next)
+            },
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dpToPx(4f)
+            }
+        }
+        val lockTouchBtn = buildPillActionButton(
+            text = "Lock Touch: OFF",
+            onClick = {
+                val next = !controlStateProvider().lockHudPosition
+                callbacks?.onToggleLockHudPosition(next)
+            },
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dpToPx(4f)
+            }
+        }
+        fpsPillToggleButton = fpsPillBtn
+        lockTouchToggleButton = lockTouchBtn
+        toggleRow.addView(fpsPillBtn)
+        toggleRow.addView(lockTouchBtn)
+        container.addView(toggleRow)
+
+        container.addView(verticalSpacer(8f))
+
+        // DND Mode + Trim Background RAM Row
+        val actionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val dndBtn = buildPillActionButton(
+            text = "DND: OFF",
+            onClick = { handleDndToggle() },
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dpToPx(4f)
+            }
+        }
+        dndToggleButton = dndBtn
         refreshDndButtonUi()
-        root.addView(dndButton)
 
-        root.addView(verticalSpacer(8f))
-
-        // Trim Background RAM Button
-        val trimRamButton = TextView(context).apply {
-            text = "Trim Background RAM"
+        val trimBtn = TextView(context).apply {
+            text = "Trim RAM"
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#001F24"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(COLOR_DARK_ON_ACCENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
-            val padV = dpToPx(11f)
-            val padH = dpToPx(12f)
-            setPadding(padH, padV, padH, padV)
-            background = roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 12f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
+            setPadding(dpToPx(8f), dpToPx(10f), dpToPx(8f), dpToPx(10f))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(COLOR_CYAN, COLOR_EMERALD),
+            ).apply {
+                cornerRadius = dpToPx(11f).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dpToPx(4f)
+            }
             setOnClickListener { trimBackgroundRam() }
         }
-        root.addView(trimRamButton)
+        actionRow.addView(dndBtn)
+        actionRow.addView(trimBtn)
+        container.addView(actionRow)
 
-        root.addView(verticalSpacer(12f))
+        container.addView(verticalSpacer(10f))
 
-        // Brightness Slider Section (raw 10..255 mapped smoothly)
-        val brightnessBox = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dpToPx(10f)
-            setPadding(pad, pad, pad, pad)
-            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 14f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        val initialRaw = readCurrentBrightnessRaw()
-        val initialPercent = ((initialRaw / 255f) * 100f).roundToInt().coerceIn(4, 100)
-        val brightLabel = TextView(context).apply {
-            text = "Brightness  •  $initialPercent%"
-            setTextColor(COLOR_TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        }
-        brightnessLabelView = brightLabel
+        // Brightness + Media Volume Card
+        val slidersCard = buildInnerCard()
 
-        val seekBar = SeekBar(context).apply {
-            max = BRIGHTNESS_MAX_RAW - BRIGHTNESS_MIN_RAW // 245 steps for 10..255
-            progress = (initialRaw - BRIGHTNESS_MIN_RAW).coerceIn(0, max)
+        // Brightness Slider
+        val initialBrightRaw = readCurrentBrightnessRaw()
+        val initialBrightPct = ((initialBrightRaw / 255f) * 100f).roundToInt().coerceIn(4, 100)
+        val (brightHeader, brightValTv) = buildSliderHeader("Brightness", "$initialBrightPct%")
+        brightnessLabelView = brightValTv
+
+        val brightSeek = styledSeekBar(
+            maxVal = BRIGHTNESS_MAX_RAW - BRIGHTNESS_MIN_RAW,
+            initialVal = (initialBrightRaw - BRIGHTNESS_MIN_RAW).coerceIn(0, BRIGHTNESS_MAX_RAW - BRIGHTNESS_MIN_RAW),
+        ).apply {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 private var promptedPermission = false
 
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     val raw = (progress + BRIGHTNESS_MIN_RAW).coerceIn(BRIGHTNESS_MIN_RAW, BRIGHTNESS_MAX_RAW)
-                    val percent = ((raw / 255f) * 100f).roundToInt().coerceIn(4, 100)
-                    brightnessLabelView?.text = "Brightness  •  $percent%"
+                    val pct = ((raw / 255f) * 100f).roundToInt().coerceIn(4, 100)
+                    brightnessLabelView?.text = "$pct%"
                     if (fromUser) {
                         if (Settings.System.canWrite(context)) {
                             applyScreenBrightnessRaw(raw)
@@ -565,43 +931,449 @@ class HudSidebarController(
                 }
             })
         }
-        brightnessSeekBar = seekBar
+        brightnessSeekBar = brightSeek
 
-        brightnessBox.addView(brightLabel)
-        brightnessBox.addView(verticalSpacer(4f))
-        brightnessBox.addView(seekBar)
-        root.addView(brightnessBox)
+        slidersCard.addView(brightHeader)
+        slidersCard.addView(brightSeek)
+        slidersCard.addView(verticalSpacer(6f))
 
-        return root
+        // Media Volume Slider (AudioManager.STREAM_MUSIC)
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val maxVol = (audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1)
+        val curVol = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).coerceIn(0, maxVol)
+        val initialVolPct = ((curVol.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+        val (volHeader, volValTv) = buildSliderHeader("Media Volume", "$initialVolPct%")
+        volumeLabelView = volValTv
+
+        val volSeek = styledSeekBar(maxVal = maxVol, initialVal = curVol).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val pct = ((progress.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                    volumeLabelView?.text = "$pct%"
+                    if (fromUser) {
+                        try {
+                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0)
+                        } catch (_: Exception) {
+                            // Ignore audio restriction
+                        }
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            })
+        }
+        volumeSeekBar = volSeek
+
+        slidersCard.addView(volHeader)
+        slidersCard.addView(volSeek)
+        container.addView(slidersCard)
+
+        return container
     }
 
-    private fun buildMetricCard(
+    // -------------------------------------------------------------------------
+    // TAB 2: SIZE (Presets: Mini Pill | Medium | Large + 4 live sliders)
+    // -------------------------------------------------------------------------
+    private fun buildSizeTabContent(): LinearLayout {
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        // Preset selector row
+        val presetLabel = TextView(context).apply {
+            text = "Overlay Preset"
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        container.addView(presetLabel)
+        container.addView(verticalSpacer(6f))
+
+        val presetRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        FpsOverlayPreset.entries.forEachIndexed { idx, preset ->
+            val btn = TextView(context).apply {
+                text = preset.label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                setPadding(dpToPx(6f), dpToPx(9f), dpToPx(6f), dpToPx(9f))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dpToPx(6f)
+                }
+                setOnClickListener {
+                    callbacks?.onSelectPreset(preset)
+                }
+            }
+            presetButtons[preset] = btn
+            presetRow.addView(btn)
+        }
+        container.addView(presetRow)
+        container.addView(verticalSpacer(10f))
+
+        // 4 Live Sliders Card
+        val slidersCard = buildInnerCard()
+        val cur = controlStateProvider()
+
+        fun currentSliderTuple(): Tuple4<Int, Int, Float, Float> {
+            val w = (widthSeekBar?.progress ?: (cur.widthDp - HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP)) +
+                HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP
+            val h = (heightSeekBar?.progress ?: (cur.heightDp - HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP)) +
+                HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP
+            val s = ((scaleSeekBar?.progress ?: ((cur.scale * 100f).roundToInt() - 70)) + 70) / 100f
+            val o = ((opacitySeekBar?.progress ?: ((cur.opacity * 100f).roundToInt() - 40)) + 40) / 100f
+            return Tuple4(w, h, s, o)
+        }
+
+        // 1. Overlay Width (130..300dp)
+        val (wHeader, wVal) = buildSliderHeader("Overlay Width", "${cur.widthDp} dp")
+        widthValueLabel = wVal
+        val wSeek = styledSeekBar(
+            maxVal = HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP - HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+            initialVal = cur.widthDp - HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+        ).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val widthDp = progress + HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP
+                    widthValueLabel?.text = "$widthDp dp"
+                    if (fromUser && !isSyncingSliders) {
+                        val (w, h, s, o) = currentSliderTuple()
+                        callbacks?.onPreviewSizeAppearance(w, h, s, o)
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val widthDp = (sb?.progress ?: 0) + HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP
+                    callbacks?.onCommitWidthDp(widthDp)
+                }
+            })
+        }
+        widthSeekBar = wSeek
+        slidersCard.addView(wHeader)
+        slidersCard.addView(wSeek)
+        slidersCard.addView(verticalSpacer(6f))
+
+        // 2. Overlay Height (56..180dp)
+        val (hHeader, hVal) = buildSliderHeader("Overlay Height", "${cur.heightDp} dp")
+        heightValueLabel = hVal
+        val hSeek = styledSeekBar(
+            maxVal = HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP - HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+            initialVal = cur.heightDp - HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+        ).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val heightDp = progress + HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP
+                    heightValueLabel?.text = "$heightDp dp"
+                    if (fromUser && !isSyncingSliders) {
+                        val (w, h, s, o) = currentSliderTuple()
+                        callbacks?.onPreviewSizeAppearance(w, h, s, o)
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val heightDp = (sb?.progress ?: 0) + HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP
+                    callbacks?.onCommitHeightDp(heightDp)
+                }
+            })
+        }
+        heightSeekBar = hSeek
+        slidersCard.addView(hHeader)
+        slidersCard.addView(hSeek)
+        slidersCard.addView(verticalSpacer(6f))
+
+        // 3. Text Scale (70..135%)
+        val initScalePct = (cur.scale * 100f).roundToInt().coerceIn(70, 135)
+        val (sHeader, sVal) = buildSliderHeader("Text Scale", "$initScalePct%")
+        scaleValueLabel = sVal
+        val sSeek = styledSeekBar(maxVal = 135 - 70, initialVal = initScalePct - 70).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val pct = progress + 70
+                    scaleValueLabel?.text = "$pct%"
+                    if (fromUser && !isSyncingSliders) {
+                        val (w, h, s, o) = currentSliderTuple()
+                        callbacks?.onPreviewSizeAppearance(w, h, s, o)
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val scale = ((sb?.progress ?: 30) + 70) / 100f
+                    callbacks?.onCommitScale(scale)
+                }
+            })
+        }
+        scaleSeekBar = sSeek
+        slidersCard.addView(sHeader)
+        slidersCard.addView(sSeek)
+        slidersCard.addView(verticalSpacer(6f))
+
+        // 4. Overlay Opacity (40..100%)
+        val initOpacityPct = (cur.opacity * 100f).roundToInt().coerceIn(40, 100)
+        val (oHeader, oVal) = buildSliderHeader("Overlay Opacity", "$initOpacityPct%")
+        opacityValueLabel = oVal
+        val oSeek = styledSeekBar(maxVal = 100 - 40, initialVal = initOpacityPct - 40).apply {
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val pct = progress + 40
+                    opacityValueLabel?.text = "$pct%"
+                    if (fromUser && !isSyncingSliders) {
+                        val (w, h, s, o) = currentSliderTuple()
+                        callbacks?.onPreviewSizeAppearance(w, h, s, o)
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val opacity = ((sb?.progress ?: 48) + 40) / 100f
+                    callbacks?.onCommitOpacity(opacity)
+                }
+            })
+        }
+        opacitySeekBar = oSeek
+        slidersCard.addView(oHeader)
+        slidersCard.addView(oSeek)
+
+        container.addView(slidersCard)
+        return container
+    }
+
+    // -------------------------------------------------------------------------
+    // TAB 3: ALERTS (Show Live Net Speed, Refresh Rate 0.5s/1s/2s, Thermal Alert + 42/44/46°C)
+    // -------------------------------------------------------------------------
+    private fun buildAlertsTabContent(): LinearLayout {
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        // Net Speed Toggle Button
+        val netBtn = buildPillActionButton(
+            text = "Show Live Net Speed: OFF",
+            onClick = {
+                val next = !controlStateProvider().showLiveNetSpeed
+                callbacks?.onToggleShowLiveNetSpeed(next)
+            },
+        )
+        netSpeedToggleButton = netBtn
+        container.addView(netBtn)
+
+        container.addView(verticalSpacer(10f))
+
+        // Refresh Rate Card (0.5s | 1s | 2s)
+        val refreshCard = buildInnerCard()
+        refreshCard.addView(
+            TextView(context).apply {
+                text = "Telemetry Refresh Rate"
+                setTextColor(COLOR_TEXT_PRIMARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            },
+        )
+        refreshCard.addView(verticalSpacer(8f))
+
+        val refreshRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS.forEachIndexed { idx, intervalMs ->
+            val label = when (intervalMs) {
+                500L -> "0.5s"
+                1_000L -> "1s"
+                else -> "2s"
+            }
+            val btn = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setPadding(dpToPx(8f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dpToPx(6f)
+                }
+                setOnClickListener { callbacks?.onSelectTelemetryRefreshMs(intervalMs) }
+            }
+            refreshButtons[intervalMs] = btn
+            refreshRow.addView(btn)
+        }
+        refreshCard.addView(refreshRow)
+        container.addView(refreshCard)
+
+        container.addView(verticalSpacer(10f))
+
+        // Thermal Alert Toggle + Threshold Card (42°C | 44°C | 46°C)
+        val thermalCard = buildInnerCard()
+        val thermalBtn = buildPillActionButton(
+            text = "Thermal Alert: OFF",
+            onClick = {
+                val next = !controlStateProvider().thermalAlertEnabled
+                callbacks?.onToggleThermalAlert(next)
+            },
+        )
+        thermalToggleButton = thermalBtn
+        thermalCard.addView(thermalBtn)
+
+        thermalCard.addView(verticalSpacer(8f))
+        thermalCard.addView(
+            TextView(context).apply {
+                text = "Alert Threshold (Red Border + Vibe)"
+                setTextColor(COLOR_TEXT_SECONDARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            },
+        )
+        thermalCard.addView(verticalSpacer(6f))
+
+        val threshRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C.forEachIndexed { idx, tempC ->
+            val btn = TextView(context).apply {
+                text = "$tempC°C"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setPadding(dpToPx(8f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dpToPx(6f)
+                }
+                setOnClickListener { callbacks?.onSelectThermalThresholdC(tempC) }
+            }
+            thermalThresholdButtons[tempC] = btn
+            threshRow.addView(btn)
+        }
+        thermalCard.addView(threshRow)
+        container.addView(thermalCard)
+
+        return container
+    }
+
+    // -------------------------------------------------------------------------
+    // Reusable View Helpers
+    // -------------------------------------------------------------------------
+    private fun buildCompactMetricCard(
         label: String,
         initialValue: String,
         valueColor: Int,
     ): Pair<LinearLayout, TextView> {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = dpToPx(10f)
-            setPadding(pad, pad, pad, pad)
-            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 14f)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dpToPx(6f), dpToPx(8f), dpToPx(6f), dpToPx(8f))
+            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 12f)
         }
         val labelTv = TextView(context).apply {
             text = label
             setTextColor(COLOR_TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            maxLines = 1
         }
         val valueTv = TextView(context).apply {
             text = initialValue
             setTextColor(valueColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         card.addView(labelTv)
-        card.addView(verticalSpacer(4f))
+        card.addView(verticalSpacer(3f))
         card.addView(valueTv)
         return card to valueTv
+    }
+
+    private fun buildInnerCard(): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        val pad = dpToPx(10f)
+        setPadding(pad, pad, pad, pad)
+        background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 14f)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+    }
+
+    private fun buildPillActionButton(
+        text: String,
+        onClick: () -> Unit,
+    ): TextView = TextView(context).apply {
+        this.text = text
+        gravity = Gravity.CENTER
+        setTextColor(COLOR_TEXT_PRIMARY)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+        setPadding(dpToPx(8f), dpToPx(10f), dpToPx(8f), dpToPx(10f))
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildSliderHeader(title: String, initialValue: String): Pair<LinearLayout, TextView> {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val titleTv = TextView(context).apply {
+            text = title
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val valTv = TextView(context).apply {
+            text = initialValue
+            setTextColor(COLOR_CYAN)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        row.addView(titleTv)
+        row.addView(valTv)
+        return row to valTv
+    }
+
+    private fun styledSeekBar(maxVal: Int, initialVal: Int): SeekBar = SeekBar(context).apply {
+        max = maxVal.coerceAtLeast(1)
+        progress = initialVal.coerceIn(0, max)
+        progressTintList = ColorStateList.valueOf(COLOR_CYAN)
+        thumbTintList = ColorStateList.valueOf(COLOR_CYAN)
+        progressBackgroundTintList = ColorStateList.valueOf(COLOR_BORDER)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
     }
 
     private fun handleDndToggle() {
@@ -628,7 +1400,7 @@ class HudSidebarController(
         try {
             nm.setInterruptionFilter(
                 if (nextEnable) NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                else NotificationManager.INTERRUPTION_FILTER_ALL
+                else NotificationManager.INTERRUPTION_FILTER_ALL,
             )
             refreshDndButtonUi()
         } catch (_: Exception) {
@@ -643,13 +1415,13 @@ class HudSidebarController(
         val isOn = hasAccess && nm?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
 
         if (isOn) {
-            btn.text = "DND Mode: ON"
+            btn.text = "DND: ON"
             btn.setTextColor(COLOR_AMBER)
-            btn.background = roundedChipDrawable(Color.parseColor("#2E220D"), COLOR_AMBER, 12f)
+            btn.background = roundedChipDrawable(Color.parseColor("#2E220D"), COLOR_AMBER, 11f)
         } else {
-            btn.text = if (hasAccess) "DND Mode: OFF" else "DND Mode (Grant Access)"
+            btn.text = if (hasAccess) "DND: OFF" else "DND (Grant)"
             btn.setTextColor(COLOR_TEXT_PRIMARY)
-            btn.background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 12f)
+            btn.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
         }
     }
 
@@ -780,6 +1552,12 @@ class HudSidebarController(
         }
     }
 
+    private fun computeMaxBodyHeightPx(): Int {
+        val screenH = getDisplayHeightPx()
+        val proportionalMax = (screenH * 0.60f).roundToInt()
+        return minOf(dpToPx(360f), proportionalMax).coerceAtLeast(dpToPx(170f))
+    }
+
     private fun roundedChipDrawable(fillColor: Int, strokeColor: Int, radiusDp: Float): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -807,21 +1585,36 @@ class HudSidebarController(
     private fun dpToPx(dp: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, context.resources.displayMetrics).roundToInt()
 
+    private class MaxHeightScrollView(
+        context: Context,
+        var maxHeightPx: Int,
+    ) : ScrollView(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val cappedSpec = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
+            super.onMeasure(widthMeasureSpec, cappedSpec)
+        }
+    }
+
+    private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
     companion object {
         private const val TOUCH_HITBOX_WIDTH_DP = 24f
         private const val MIN_TOUCH_HITBOX_HEIGHT_DP = 48f
         private const val BRIGHTNESS_MIN_RAW = 10
         private const val BRIGHTNESS_MAX_RAW = 255
 
-        private val COLOR_PANEL_BG = Color.parseColor("#F20B0F17")
+        private val COLOR_PANEL_BG = Color.parseColor("#F50B0F17")
         private val COLOR_CARD_BG = Color.parseColor("#141B26")
+        private val COLOR_INNER_BG = Color.parseColor("#0E1420")
         private val COLOR_BORDER = Color.parseColor("#1E293B")
         private val COLOR_CYAN = Color.parseColor("#00E5FF")
         private val COLOR_CYAN_BORDER = Color.parseColor("#8800E5FF")
         private val COLOR_HANDLE_CYAN = Color.parseColor("#CC00E5FF")
         private val COLOR_EMERALD = Color.parseColor("#10B981")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
+        private val COLOR_GOLD = Color.parseColor("#FBBF24")
         private val COLOR_RED = Color.parseColor("#EF4444")
+        private val COLOR_DARK_ON_ACCENT = Color.parseColor("#001B20")
         private val COLOR_TEXT_PRIMARY = Color.parseColor("#F1F5F9")
         private val COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8")
     }

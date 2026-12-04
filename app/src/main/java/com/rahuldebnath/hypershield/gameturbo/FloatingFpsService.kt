@@ -30,10 +30,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.TextUtils
-import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.Display
@@ -74,10 +71,14 @@ class FloatingFpsService : Service() {
 
     private var overlayRoot: LinearLayout? = null
     private var overlayBackground: GradientDrawable? = null
-    private var primaryTextView: TextView? = null
-    private var secondaryTextView: TextView? = null
-    private var tertiaryTextView: TextView? = null
+    private var fpsNumberView: TextView? = null
+    private var fpsUnitView: TextView? = null
+    private var frameTimeView: TextView? = null
+    private var tempView: TextView? = null
     private var sparklineView: FpsSparklineView? = null
+    private var footerRow: LinearLayout? = null
+    private var footerLeftView: TextView? = null
+    private var footerRightView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var hudSidebarController: HudSidebarController? = null
 
@@ -128,6 +129,7 @@ class FloatingFpsService : Service() {
             updateOverlayMetrics()
         }
         evaluateOverlayVisibility()
+        hudSidebarController?.syncControlState(buildHudControlState())
     }
 
     // Real 1-second sliding-window Choreographer frame timing (zero fake/random numbers)
@@ -170,6 +172,184 @@ class FloatingFpsService : Service() {
     private fun needsUsagePolling(): Boolean =
         autoSelectedGamesOnly || sidebarAutoGamesOnly
 
+    private fun isFpsPillCurrentlyVisible(): Boolean =
+        alwaysShowNormalUse || (autoSelectedGamesOnly && activeSelectedGamePkg != null)
+
+    private fun buildHudControlState(): HudControlState = HudControlState(
+        isFpsPillVisible = isFpsPillCurrentlyVisible(),
+        lockHudPosition = lockHudPosition,
+        preset = activePreset,
+        widthDp = activeWidthDp,
+        heightDp = activeHeightDp,
+        scale = activeScale,
+        opacity = activeOpacity,
+        showLiveNetSpeed = showLiveNetSpeed,
+        telemetryRefreshIntervalMs = telemetryRefreshIntervalMs,
+        thermalAlertEnabled = thermalAlertEnabled,
+        thermalAlertThresholdC = thermalAlertThresholdC,
+    )
+
+    private val sidebarCallbacks = object : HudControlCallbacks {
+        override fun onToggleFpsPillMidGame(enable: Boolean) {
+            if (enable) {
+                if (activeSelectedGamePkg != null && !alwaysShowNormalUse) {
+                    autoSelectedGamesOnly = true
+                    persistAsync { preferences.setFpsAutoGamesOnly(true) }
+                } else {
+                    alwaysShowNormalUse = true
+                    persistAsync { preferences.setFpsAlwaysShow(true) }
+                }
+            } else {
+                val disableAlways = alwaysShowNormalUse
+                val disableAuto = autoSelectedGamesOnly && activeSelectedGamePkg != null
+                if (disableAlways) {
+                    alwaysShowNormalUse = false
+                }
+                if (disableAuto) {
+                    autoSelectedGamesOnly = false
+                }
+                persistAsync {
+                    if (disableAlways) preferences.setFpsAlwaysShow(false)
+                    if (disableAuto) preferences.setFpsAutoGamesOnly(false)
+                }
+            }
+            evaluateOverlayVisibility()
+            hudSidebarController?.syncControlState(buildHudControlState())
+        }
+
+        override fun onToggleLockHudPosition(locked: Boolean) {
+            lockHudPosition = locked
+            if (isOverlayAdded) applyOverlayStyling()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setLockHudPosition(locked) }
+        }
+
+        override fun onSelectPreset(preset: FpsOverlayPreset) {
+            activePreset = preset
+            activeWidthDp = preset.defaultWidthDp
+            activeHeightDp = preset.defaultHeightDp
+            if (isOverlayAdded) {
+                applyOverlayStyling()
+                updateOverlayMetrics()
+            }
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setFpsOverlayPreset(preset) }
+        }
+
+        override fun onPreviewSizeAppearance(widthDp: Int, heightDp: Int, scale: Float, opacity: Float) {
+            activeWidthDp = widthDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+            )
+            activeHeightDp = heightDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+            )
+            activeScale = scale.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+                HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+            )
+            activeOpacity = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+                HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+            )
+            if (isOverlayAdded) {
+                applyOverlayStyling()
+            }
+        }
+
+        override fun onCommitWidthDp(widthDp: Int) {
+            activeWidthDp = widthDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_WIDTH_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_WIDTH_DP,
+            )
+            if (isOverlayAdded) applyOverlayStyling()
+            persistAsync { preferences.setFpsOverlayWidthDp(activeWidthDp) }
+        }
+
+        override fun onCommitHeightDp(heightDp: Int) {
+            activeHeightDp = heightDp.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_OVERLAY_HEIGHT_DP,
+            )
+            if (isOverlayAdded) applyOverlayStyling()
+            persistAsync { preferences.setFpsOverlayHeightDp(activeHeightDp) }
+        }
+
+        override fun onCommitScale(scale: Float) {
+            activeScale = scale.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_SCALE,
+                HyperShieldSettingsState.MAX_OVERLAY_SCALE,
+            )
+            if (isOverlayAdded) applyOverlayStyling()
+            persistAsync { preferences.setFpsOverlayScale(activeScale) }
+        }
+
+        override fun onCommitOpacity(opacity: Float) {
+            activeOpacity = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_OVERLAY_OPACITY,
+                HyperShieldSettingsState.MAX_OVERLAY_OPACITY,
+            )
+            if (isOverlayAdded) applyOverlayStyling()
+            persistAsync { preferences.setFpsOverlayOpacity(activeOpacity) }
+        }
+
+        override fun onToggleShowLiveNetSpeed(enabled: Boolean) {
+            if (!enabled && showLiveNetSpeed && hudSidebarController?.isPanelOpen != true) {
+                resetTrafficCounters()
+            }
+            showLiveNetSpeed = enabled
+            if (isOverlayAdded) {
+                applyOverlayStyling()
+                updateOverlayMetrics()
+            }
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setShowLiveNetSpeed(enabled) }
+        }
+
+        override fun onSelectTelemetryRefreshMs(intervalMs: Long) {
+            telemetryRefreshIntervalMs = if (intervalMs in HyperShieldSettingsState.TELEMETRY_REFRESH_OPTIONS_MS) {
+                intervalMs
+            } else {
+                HyperShieldSettingsState.DEFAULT_TELEMETRY_REFRESH_MS
+            }
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setTelemetryRefreshIntervalMs(telemetryRefreshIntervalMs) }
+        }
+
+        override fun onToggleThermalAlert(enabled: Boolean) {
+            thermalAlertEnabled = enabled
+            if (!enabled) {
+                isThermalAlertActive = false
+                overlayBackground?.setStroke(dpToPx(1.4f), COLOR_BORDER_NORMAL)
+            }
+            updateOverlayMetrics()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setThermalAlertEnabled(enabled) }
+        }
+
+        override fun onSelectThermalThresholdC(thresholdC: Int) {
+            thermalAlertThresholdC = if (thresholdC in HyperShieldSettingsState.THERMAL_THRESHOLD_OPTIONS_C) {
+                thresholdC
+            } else {
+                HyperShieldSettingsState.DEFAULT_THERMAL_THRESHOLD_C
+            }
+            updateOverlayMetrics()
+            hudSidebarController?.syncControlState(buildHudControlState())
+            persistAsync { preferences.setThermalAlertThresholdC(thermalAlertThresholdC) }
+        }
+    }
+
+    private fun persistAsync(block: suspend () -> Unit) {
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                block()
+            } catch (_: Exception) {
+                // Ignore transient DataStore write errors
+            }
+        }
+    }
+
     private val usagePollRunnable = object : Runnable {
         override fun run() {
             evaluateOverlayVisibility()
@@ -187,9 +367,12 @@ class FloatingFpsService : Service() {
             context = this,
             windowManager = windowManager,
             activeGamePackageProvider = { activeSelectedGamePkg },
+            controlStateProvider = { buildHudControlState() },
+            callbacks = sidebarCallbacks,
             onPanelOpenChanged = {
                 evaluateOverlayVisibility()
                 if (hudSidebarController?.isPanelOpen == true) {
+                    hudSidebarController?.syncControlState(buildHudControlState())
                     updateOverlayMetrics()
                 }
             },
@@ -335,7 +518,7 @@ class FloatingFpsService : Service() {
         }
         if (intent.hasExtra(EXTRA_SHOW_LIVE_NET_SPEED)) {
             val nextNet = intent.getBooleanExtra(EXTRA_SHOW_LIVE_NET_SPEED, showLiveNetSpeed)
-            if (!nextNet && showLiveNetSpeed) {
+            if (!nextNet && showLiveNetSpeed && hudSidebarController?.isPanelOpen != true) {
                 resetTrafficCounters()
             }
             showLiveNetSpeed = nextNet
@@ -392,7 +575,14 @@ class FloatingFpsService : Service() {
         }
         overlayRoot = null
         overlayBackground = null
+        fpsNumberView = null
+        fpsUnitView = null
+        frameTimeView = null
+        tempView = null
         sparklineView = null
+        footerRow = null
+        footerLeftView = null
+        footerRightView = null
         _isServiceRunning.value = false
         super.onDestroy()
     }
@@ -445,7 +635,7 @@ class FloatingFpsService : Service() {
         telemetryRefreshIntervalMs = state.telemetryRefreshIntervalMs
         thermalAlertEnabled = state.thermalAlertEnabled
         thermalAlertThresholdC = state.thermalAlertThresholdC
-        if (!state.showLiveNetSpeed && showLiveNetSpeed) {
+        if (!state.showLiveNetSpeed && showLiveNetSpeed && hudSidebarController?.isPanelOpen != true) {
             resetTrafficCounters()
         }
         showLiveNetSpeed = state.showLiveNetSpeed
@@ -483,6 +673,7 @@ class FloatingFpsService : Service() {
             updateOverlayMetrics()
         }
         evaluateOverlayVisibility()
+        hudSidebarController?.syncControlState(buildHudControlState())
 
         mainHandler.removeCallbacks(usagePollRunnable)
         if (needsUsagePolling()) {
@@ -621,12 +812,19 @@ class FloatingFpsService : Service() {
             .build()
     }
 
+    /**
+     * Builds the sleek dark-obsidian FPS meter matching the target design:
+     * - Top row: Big bold Emerald FPS number + muted "FPS" unit on left;
+     *            stacked Cyan frame-time ("8.3 ms") + Gold/Red temp ("34.2°C") on right.
+     * - Middle:  Live FpsSparklineView graph (Medium & Large).
+     * - Footer:  "Display • 120Hz" on left + live Net Speed ("↓ 142 KB/s") on right.
+     */
     private fun createOverlayView() {
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(18f).toFloat()
-            setColor(Color.parseColor("#E60B0F17"))
-            setStroke(dpToPx(1.5f), Color.parseColor("#8000E5FF"))
+            setColor(COLOR_OVERLAY_BG)
+            setStroke(dpToPx(1.4f), COLOR_BORDER_NORMAL)
         }
         overlayBackground = bg
 
@@ -640,63 +838,136 @@ class FloatingFpsService : Service() {
             alpha = activeOpacity
         }
 
-        val primary = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            setTextColor(COLOR_EMERALD)
-            includeFontPadding = false
-            maxLines = 1
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
+        // Top Row: [ Big FPS + "FPS" ]  <--->  [ 8.3 ms / 34.2°C ]
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
 
-        val secondary = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#CBD5E1"))
+        val leftFpsGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM or Gravity.START
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val fpsNumTv = TextView(this).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(COLOR_EMERALD)
             includeFontPadding = false
             maxLines = 1
             isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                topMargin = dpToPx(2.5f)
-            }
+            text = "0"
         }
 
-        val tertiary = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#94A3B8"))
+        val fpsUnitTv = TextView(this).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setTextColor(COLOR_TEXT_MUTED)
             includeFontPadding = false
             maxLines = 1
             isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
+            text = " FPS"
+            setPadding(dpToPx(2f), 0, 0, dpToPx(3f))
+        }
+
+        leftFpsGroup.addView(fpsNumTv)
+        leftFpsGroup.addView(fpsUnitTv)
+
+        val rightStatsGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val frameMsTv = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextColor(COLOR_FRAME_CYAN)
+            includeFontPadding = false
+            gravity = Gravity.END
+            maxLines = 1
+            isSingleLine = true
+            text = "0.0 ms"
+        }
+
+        val tempTv = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextColor(COLOR_TEMP_GOLD)
+            includeFontPadding = false
+            gravity = Gravity.END
+            maxLines = 1
+            isSingleLine = true
+            text = "--°C"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dpToPx(2.5f)
+                topMargin = dpToPx(1.5f)
             }
         }
 
+        rightStatsGroup.addView(frameMsTv)
+        rightStatsGroup.addView(tempTv)
+
+        topRow.addView(leftFpsGroup)
+        topRow.addView(rightStatsGroup)
+
+        // Middle Sparkline Graph
         val sparkline = FpsSparklineView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f,
             ).apply {
+                topMargin = dpToPx(6f)
+            }
+        }
+
+        // Bottom Footer Row: [ Display • 120Hz ]  <--->  [ ↓ 142 KB/s ]
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
                 topMargin = dpToPx(5f)
             }
         }
 
-        root.addView(primary)
-        root.addView(secondary)
-        root.addView(tertiary)
+        val footerLeft = TextView(this).apply {
+            typeface = Typeface.SANS_SERIF
+            setTextColor(COLOR_TEXT_MUTED)
+            includeFontPadding = false
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            text = "Display • 60Hz"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val footerRight = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            setTextColor(COLOR_TEXT_MUTED)
+            includeFontPadding = false
+            gravity = Gravity.END
+            maxLines = 1
+            isSingleLine = true
+            text = ""
+            setPadding(dpToPx(6f), 0, 0, 0)
+        }
+
+        footer.addView(footerLeft)
+        footer.addView(footerRight)
+
+        root.addView(topRow)
         root.addView(sparkline)
+        root.addView(footer)
 
         val initialWidthPx = dpToPx(activeWidthDp.toFloat())
         val initialHeightPx = dpToPx(activeHeightDp.toFloat())
@@ -772,10 +1043,14 @@ class FloatingFpsService : Service() {
         }
 
         overlayRoot = root
-        primaryTextView = primary
-        secondaryTextView = secondary
-        tertiaryTextView = tertiary
+        fpsNumberView = fpsNumTv
+        fpsUnitView = fpsUnitTv
+        frameTimeView = frameMsTv
+        tempView = tempTv
         sparklineView = sparkline
+        footerRow = footer
+        footerLeftView = footerLeft
+        footerRightView = footerRight
         layoutParams = params
 
         try {
@@ -784,43 +1059,53 @@ class FloatingFpsService : Service() {
             _lastOverlayError.value = null
         } catch (_: SecurityException) {
             isOverlayAdded = false
-            overlayRoot = null
-            overlayBackground = null
-            sparklineView = null
+            clearOverlayViews()
             _lastOverlayError.value = "Display over other apps permission is required to show the Floating FPS HUD."
             stopSelf()
         } catch (_: IllegalStateException) {
             isOverlayAdded = false
-            overlayRoot = null
-            overlayBackground = null
-            sparklineView = null
+            clearOverlayViews()
             _lastOverlayError.value = "Overlay window could not be attached right now. Please try toggling again."
             stopSelf()
         } catch (_: Exception) {
             isOverlayAdded = false
-            overlayRoot = null
-            overlayBackground = null
-            sparklineView = null
+            clearOverlayViews()
             _lastOverlayError.value = "Unable to display the Floating FPS overlay on this screen."
             stopSelf()
         }
     }
 
+    private fun clearOverlayViews() {
+        overlayRoot = null
+        overlayBackground = null
+        fpsNumberView = null
+        fpsUnitView = null
+        frameTimeView = null
+        tempView = null
+        sparklineView = null
+        footerRow = null
+        footerLeftView = null
+        footerRightView = null
+    }
+
     private fun applyOverlayStyling() {
         val root = overlayRoot ?: return
-        val primary = primaryTextView ?: return
-        val secondary = secondaryTextView ?: return
-        val tertiary = tertiaryTextView ?: return
+        val fpsNum = fpsNumberView ?: return
+        val fpsUnit = fpsUnitView ?: return
+        val frameMs = frameTimeView ?: return
+        val tempTv = tempView ?: return
+        val footer = footerRow ?: return
+        val footerL = footerLeftView ?: return
+        val footerR = footerRightView ?: return
 
-        // Reuse the persistent rounded GradientDrawable so background never disappears or flashes
         val bg = overlayBackground ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(18f).toFloat()
-            setColor(Color.parseColor("#E60B0F17"))
-            setStroke(dpToPx(1.5f), COLOR_BORDER_NORMAL)
+            setColor(COLOR_OVERLAY_BG)
+            setStroke(dpToPx(1.4f), COLOR_BORDER_NORMAL)
         }.also { overlayBackground = it }
 
-        bg.setStroke(dpToPx(1.5f), if (isThermalAlertActive) COLOR_RED else COLOR_BORDER_NORMAL)
+        bg.setStroke(dpToPx(1.4f), if (isThermalAlertActive) COLOR_RED else COLOR_BORDER_NORMAL)
         if (root.background !== bg) {
             root.background = bg
         }
@@ -834,56 +1119,57 @@ class FloatingFpsService : Service() {
         val targetWidthPx = dpToPx(activeWidthDp.toFloat())
         val requestedHeightPx = dpToPx(activeHeightDp.toFloat())
 
-        val primarySp: Float
-        val secondarySp: Float
-        val tertiarySp: Float
+        val fpsNumSp: Float
+        val unitSp: Float
+        val rightStatSp: Float
+        val footerSp: Float
+        val showFooter: Boolean
+
         when (activePreset) {
             FpsOverlayPreset.MINI -> {
-                primarySp = 13f * activeScale
-                secondarySp = 0f
-                tertiarySp = 0f
-                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, primarySp)
-                secondary.visibility = View.GONE
-                tertiary.visibility = View.GONE
+                fpsNumSp = 20f * activeScale
+                unitSp = 10f * activeScale
+                rightStatSp = 10.5f * activeScale
+                footerSp = 9.5f * activeScale
+                showFooter = false
             }
             FpsOverlayPreset.MEDIUM -> {
-                primarySp = 14f * activeScale
-                secondarySp = 11f * activeScale
-                tertiarySp = 0f
-                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, primarySp)
-                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, secondarySp)
-                secondary.visibility = View.VISIBLE
-                tertiary.visibility = View.GONE
+                fpsNumSp = 25f * activeScale
+                unitSp = 11.5f * activeScale
+                rightStatSp = 11.5f * activeScale
+                footerSp = 10f * activeScale
+                showFooter = true
             }
             FpsOverlayPreset.LARGE -> {
-                primarySp = 14.5f * activeScale
-                secondarySp = 11f * activeScale
-                tertiarySp = 10.5f * activeScale
-                primary.setTextSize(TypedValue.COMPLEX_UNIT_SP, primarySp)
-                secondary.setTextSize(TypedValue.COMPLEX_UNIT_SP, secondarySp)
-                tertiary.setTextSize(TypedValue.COMPLEX_UNIT_SP, tertiarySp)
-                secondary.visibility = View.VISIBLE
-                tertiary.visibility = View.VISIBLE
+                fpsNumSp = 28f * activeScale
+                unitSp = 12.5f * activeScale
+                rightStatSp = 12.5f * activeScale
+                footerSp = 10.5f * activeScale
+                showFooter = true
             }
         }
 
-        // Calculate exact minimum height needed for visible single-line text so lines never clip or overlap
-        val lineSpacingPx = dpToPx(3f)
-        val estimatedTextHeightPx = when (activePreset) {
-            FpsOverlayPreset.MINI -> spToPx(primarySp * 1.25f)
-            FpsOverlayPreset.MEDIUM -> spToPx(primarySp * 1.25f) + spToPx(secondarySp * 1.25f) + lineSpacingPx
-            FpsOverlayPreset.LARGE -> spToPx(primarySp * 1.25f) +
-                spToPx(secondarySp * 1.25f) +
-                spToPx(tertiarySp * 1.25f) +
-                lineSpacingPx * 2
-        }
-        val minTextContainerHeightPx = estimatedTextHeightPx + (padV * 2)
+        fpsNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, fpsNumSp)
+        fpsUnit.setTextSize(TypedValue.COMPLEX_UNIT_SP, unitSp)
+        frameMs.setTextSize(TypedValue.COMPLEX_UNIT_SP, rightStatSp)
+        tempTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, rightStatSp)
+        footerL.setTextSize(TypedValue.COMPLEX_UNIT_SP, footerSp)
+        footerR.setTextSize(TypedValue.COMPLEX_UNIT_SP, footerSp)
+        footer.visibility = if (showFooter) View.VISIBLE else View.GONE
+
+        // Compute exact minimum content height so top row & footer never clip or overlap
+        val topRowHeightPx = maxOf(
+            spToPx(fpsNumSp * 1.15f),
+            spToPx(rightStatSp * 2.4f) + dpToPx(2f),
+        )
+        val footerHeightPx = if (showFooter) spToPx(footerSp * 1.3f) + dpToPx(5f) else 0
+        val minTextContainerHeightPx = topRowHeightPx + footerHeightPx + (padV * 2)
         val finalHeightPx = maxOf(requestedHeightPx, minTextContainerHeightPx)
 
-        // Expand/shrink sparkline dynamically to fill all remaining height in Medium & Large modes
-        val remainingForSparklinePx = finalHeightPx - minTextContainerHeightPx - dpToPx(5f)
+        // Expand/shrink sparkline dynamically to fill remaining space in Medium & Large modes
+        val remainingForSparklinePx = finalHeightPx - minTextContainerHeightPx - dpToPx(6f)
         sparklineView?.let { graph ->
-            val showSparkline = activePreset != FpsOverlayPreset.MINI && remainingForSparklinePx >= dpToPx(18f)
+            val showSparkline = activePreset != FpsOverlayPreset.MINI && remainingForSparklinePx >= dpToPx(16f)
             graph.visibility = if (showSparkline) View.VISIBLE else View.GONE
         }
 
@@ -921,14 +1207,7 @@ class FloatingFpsService : Service() {
             pollSelectedGameLifecycle()
         }
 
-        // FPS Dual Display Modes (independent):
-        // Show FPS Pill whenever Always Show is ON, or Only Selected Games is ON and a checked game is foreground.
-        val showFpsPill = alwaysShowNormalUse || (autoSelectedGamesOnly && activeSelectedGamePkg != null)
-
-        // Floating Sidebar Dual Display Modes (independent):
-        // - Always Show ON (with or without Auto Games): visible everywhere without flickering across app switches.
-        // - Always Show OFF + Auto Games ON: visible ONLY when a checked game is foreground, hidden on exit.
-        // - Both OFF: hidden completely.
+        val showFpsPill = isFpsPillCurrentlyVisible()
         val showEdgeHandle = sidebarAlwaysShow || (sidebarAutoGamesOnly && activeSelectedGamePkg != null)
 
         overlayRoot?.let { root ->
@@ -1033,7 +1312,7 @@ class FloatingFpsService : Service() {
         if (thermalTriggered != isThermalAlertActive) {
             isThermalAlertActive = thermalTriggered
             overlayBackground?.setStroke(
-                dpToPx(1.5f),
+                dpToPx(1.4f),
                 if (thermalTriggered) COLOR_RED else COLOR_BORDER_NORMAL,
             )
         }
@@ -1047,71 +1326,47 @@ class FloatingFpsService : Service() {
             }
         }
 
-        if (showLiveNetSpeed) {
+        if (showLiveNetSpeed || hudSidebarController?.isPanelOpen == true) {
             latestNetSpeedText = sampleLiveNetSpeed()
         }
 
-        val primary = primaryTextView
-        val secondary = secondaryTextView
-        val tertiary = tertiaryTextView
-        if (primary != null && secondary != null && tertiary != null) {
-            val freeRamGb = getRealFreeRamGb()
+        val fpsNum = fpsNumberView
+        val frameMs = frameTimeView
+        val tempTv = tempView
+        val footerL = footerLeftView
+        val footerR = footerRightView
+
+        if (fpsNum != null && frameMs != null && tempTv != null && footerL != null && footerR != null) {
             val fpsColor = when {
                 clampedFps >= 55 -> COLOR_EMERALD
                 clampedFps >= 35 -> COLOR_AMBER
                 else -> COLOR_RED
             }
 
-            primary.setTextColor(fpsColor)
+            fpsNum.text = clampedFps.toString()
+            fpsNum.setTextColor(fpsColor)
 
-            val tempToken = "%.1f°C".format(tempC)
-            val netSuffix = if (showLiveNetSpeed) " • $latestNetSpeedText" else ""
+            frameMs.text = "%.1f ms".format(latestFrameMs)
+            tempTv.text = "%.1f°C".format(tempC)
+            tempTv.setTextColor(if (thermalTriggered) COLOR_RED else COLOR_TEMP_GOLD)
 
-            when (activePreset) {
-                FpsOverlayPreset.MINI -> {
-                    val line = "%d FPS/Hz • %s%s".format(clampedFps, tempToken, netSuffix)
-                    primary.text = highlightThermalText(line, tempToken, thermalTriggered)
-                }
-                FpsOverlayPreset.MEDIUM -> {
-                    primary.text = "Display: %d FPS / %dHz".format(clampedFps, refreshHz)
-                    val secLine = "%.1f ms • %s%s".format(latestFrameMs, tempToken, netSuffix)
-                    secondary.text = highlightThermalText(secLine, tempToken, thermalTriggered)
-                }
-                FpsOverlayPreset.LARGE -> {
-                    primary.text = "Display FPS: %d / %dHz".format(clampedFps, refreshHz)
-                    val secLine = "Frame: %.1f ms • Temp: %s".format(latestFrameMs, tempToken)
-                    secondary.text = highlightThermalText(secLine, tempToken, thermalTriggered)
-                    tertiary.text = if (showLiveNetSpeed) {
-                        "RAM: %.2f GB • %s".format(freeRamGb, latestNetSpeedText)
-                    } else {
-                        "Free RAM: %.2f GB".format(freeRamGb)
-                    }
-                }
+            footerL.text = "Display • ${refreshHz}Hz"
+            if (showLiveNetSpeed) {
+                footerR.visibility = View.VISIBLE
+                footerR.text = latestNetSpeedText
+            } else if (activePreset == FpsOverlayPreset.LARGE) {
+                footerR.visibility = View.VISIBLE
+                footerR.text = "RAM %.1fGB".format(getRealFreeRamGb())
+            } else {
+                footerR.visibility = View.GONE
             }
 
             if (isChoreographerActive && frameTimestamps.isNotEmpty() && overlayRoot?.visibility == View.VISIBLE) {
                 sparklineView?.pushSample(clampedFps, refreshHz)
             }
         }
-        hudSidebarController?.updateLiveMetrics(clampedFps, tempC)
-    }
 
-    private fun highlightThermalText(
-        fullText: String,
-        tempToken: String,
-        highlight: Boolean,
-    ): CharSequence {
-        if (!highlight) return fullText
-        val startIdx = fullText.indexOf(tempToken)
-        if (startIdx < 0) return fullText
-        return SpannableString(fullText).apply {
-            setSpan(
-                ForegroundColorSpan(COLOR_RED),
-                startIdx,
-                startIdx + tempToken.length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
-        }
+        hudSidebarController?.updateLiveMetrics(clampedFps, refreshHz, tempC, latestNetSpeedText)
     }
 
     private fun resetTrafficCounters() {
@@ -1242,8 +1497,12 @@ class FloatingFpsService : Service() {
         const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
 
+        private val COLOR_OVERLAY_BG = Color.parseColor("#EA060A12")
         private val COLOR_EMERALD = Color.parseColor("#10B981")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
+        private val COLOR_TEMP_GOLD = Color.parseColor("#FBBF24")
+        private val COLOR_FRAME_CYAN = Color.parseColor("#22D3EE")
+        private val COLOR_TEXT_MUTED = Color.parseColor("#94A3B8")
         private val COLOR_RED = Color.parseColor("#EF4444")
         private val COLOR_BORDER_NORMAL = Color.parseColor("#8000E5FF")
 

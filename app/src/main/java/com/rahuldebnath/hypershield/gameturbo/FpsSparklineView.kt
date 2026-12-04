@@ -15,7 +15,8 @@ import kotlin.math.roundToInt
 
 /**
  * Lightweight real-time FPS sparkline graph storing the last 26 FPS readings
- * in an ArrayDeque<Int> and rendering a smooth color-coded line path.
+ * in an ArrayDeque<Int> and rendering a crisp emerald/amber/red line path
+ * over a dark obsidian trough.
  */
 class FpsSparklineView(context: Context) : View(context) {
 
@@ -27,26 +28,34 @@ class FpsSparklineView(context: Context) : View(context) {
     private val fillPath = Path()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#0F172A")
+        color = Color.parseColor("#0D1526")
         style = Paint.Style.FILL
     }
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#331E293B")
+        color = Color.parseColor("#261E293B")
         style = Paint.Style.STROKE
-        strokeWidth = dpToPx(1f)
+        strokeWidth = dpToPx(0.8f)
     }
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#2694A3B8")
+        color = Color.parseColor("#1A94A3B8")
         style = Paint.Style.STROKE
-        strokeWidth = dpToPx(0.8f)
+        strokeWidth = dpToPx(0.75f)
+    }
+
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_EMERALD
+        style = Paint.Style.STROKE
+        strokeWidth = dpToPx(4.2f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_EMERALD
         style = Paint.Style.STROKE
-        strokeWidth = dpToPx(2f)
+        strokeWidth = dpToPx(2.2f)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -75,8 +84,8 @@ class FpsSparklineView(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val defaultW = dpToPx(124f).roundToInt()
-        val defaultH = dpToPx(34f).roundToInt()
+        val defaultW = dpToPx(140f).roundToInt()
+        val defaultH = dpToPx(32f).roundToInt()
         val w = resolveSize(defaultW, widthMeasureSpec)
         val h = resolveSize(defaultH, heightMeasureSpec)
         setMeasuredDimension(w, h)
@@ -92,7 +101,7 @@ class FpsSparklineView(context: Context) : View(context) {
         canvas.drawRoundRect(bgRect, cornerRadiusPx, cornerRadiusPx, bgPaint)
         canvas.drawRoundRect(bgRect, cornerRadiusPx, cornerRadiusPx, borderPaint)
 
-        // Mid-line reference grid
+        // Subtle mid-line reference grid
         val midY = h * 0.5f
         canvas.drawLine(paddingPx, midY, w - paddingPx, midY, gridPaint)
 
@@ -105,10 +114,16 @@ class FpsSparklineView(context: Context) : View(context) {
             else -> COLOR_RED
         }
         linePaint.color = strokeColor
+        glowPaint.color = Color.argb(
+            64,
+            Color.red(strokeColor),
+            Color.green(strokeColor),
+            Color.blue(strokeColor),
+        )
 
         val plotLeft = paddingPx
         val plotRight = max(plotLeft + 2f, w - paddingPx)
-        val plotTop = paddingPx + dpToPx(1.5f)
+        val plotTop = paddingPx + dpToPx(2f)
         val plotBottom = max(plotTop + 2f, h - paddingPx - dpToPx(1f))
         val plotWidth = max(1f, plotRight - plotLeft)
         val plotHeight = max(1f, plotBottom - plotTop)
@@ -144,7 +159,7 @@ class FpsSparklineView(context: Context) : View(context) {
         }
 
         if (count == 1) {
-            canvas.drawCircle(prevX, prevY, dpToPx(2f), linePaint)
+            canvas.drawCircle(prevX, prevY, dpToPx(2.2f), linePaint)
             return
         }
 
@@ -156,11 +171,12 @@ class FpsSparklineView(context: Context) : View(context) {
             plotTop,
             0f,
             plotBottom,
-            Color.argb(72, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor)),
+            Color.argb(56, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor)),
             Color.argb(0, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor)),
             Shader.TileMode.CLAMP,
         )
         canvas.drawPath(fillPath, fillPaint)
+        canvas.drawPath(linePath, glowPaint)
         canvas.drawPath(linePath, linePaint)
     }
 
