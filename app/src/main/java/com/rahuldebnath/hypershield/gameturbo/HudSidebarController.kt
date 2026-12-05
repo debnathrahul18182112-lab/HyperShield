@@ -13,6 +13,8 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.SpannableStringBuilder
@@ -33,8 +35,11 @@ import android.widget.Toast
 import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
+import com.rahuldebnath.hypershield.hardware.DevMultiWindowTweak
+import com.rahuldebnath.hypershield.hardware.DeveloperTweaksHelper
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -166,6 +171,16 @@ class HudSidebarController(
     private var brightnessSeekBar: SeekBar? = null
     private var volumeLabelView: TextView? = null
     private var volumeSeekBar: SeekBar? = null
+    private var isDevSectionExpanded: Boolean = true
+    private var devStatusChipView: TextView? = null
+    private var devChevronView: TextView? = null
+    private var devSectionBody: LinearLayout? = null
+    private var devEnabledContainer: LinearLayout? = null
+    private var devDisabledContainer: LinearLayout? = null
+    private val devTweakStatusViews = mutableMapOf<DevMultiWindowTweak, TextView>()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val devTweaksExecutor = Executors.newSingleThreadExecutor()
 
     // Tab 2 (Size) views
     private val presetButtons = mutableMapOf<FpsOverlayPreset, TextView>()
@@ -620,6 +635,11 @@ class HudSidebarController(
 
     fun destroy() {
         closePanel()
+        try {
+            devTweaksExecutor.shutdownNow()
+        } catch (_: Exception) {
+            // Ignore executor shutdown error
+        }
         if (isHandleAdded) {
             handleContainerView?.let { view ->
                 try {
@@ -799,6 +819,7 @@ class HudSidebarController(
             isPanelAdded = true
             onPanelOpenChanged(true)
             syncControlState()
+            refreshDevMultiWindowUi()
             updateLiveMetrics(latestTelemetry)
         } catch (_: Exception) {
             isPanelAdded = false
@@ -827,6 +848,7 @@ class HudSidebarController(
         thermalThresholdButtons.clear()
         crosshairStyleButtons.clear()
         crosshairSwatchViews.clear()
+        devTweakStatusViews.clear()
         panelFpsValueView = null
         panelTempPowerValueView = null
         panelThermalBadgeView = null
@@ -842,6 +864,11 @@ class HudSidebarController(
         brightnessSeekBar = null
         volumeLabelView = null
         volumeSeekBar = null
+        devStatusChipView = null
+        devChevronView = null
+        devSectionBody = null
+        devEnabledContainer = null
+        devDisabledContainer = null
         widthValueLabel = null
         widthSeekBar = null
         heightValueLabel = null
@@ -870,6 +897,7 @@ class HudSidebarController(
         thermalThresholdButtons.clear()
         crosshairStyleButtons.clear()
         crosshairSwatchViews.clear()
+        devTweakStatusViews.clear()
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1327,7 +1355,273 @@ class HudSidebarController(
         slidersCard.addView(volSeek)
         container.addView(slidersCard)
 
+        container.addView(verticalSpacer(10f))
+
+        // Collapsible / Compact "Dev & Multi-Window" Section
+        container.addView(buildDevMultiWindowCard())
+
         return container
+    }
+
+    private fun buildDevMultiWindowCard(): LinearLayout {
+        val card = buildInnerCard()
+
+        // Collapsible Header Row
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            setOnClickListener {
+                isDevSectionExpanded = !isDevSectionExpanded
+                applyDevSectionExpandedUi()
+            }
+        }
+
+        val titleTv = TextView(context).apply {
+            text = "Dev & Multi-Window"
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val statusChip = TextView(context).apply {
+            text = "DEV OFF"
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dpToPx(6f), dpToPx(2f), dpToPx(6f), dpToPx(2f))
+            background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 7f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = dpToPx(6f)
+            }
+        }
+
+        val chevronTv = TextView(context).apply {
+            text = if (isDevSectionExpanded) "▾" else "▸"
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        devStatusChipView = statusChip
+        devChevronView = chevronTv
+        headerRow.addView(titleTv)
+        headerRow.addView(statusChip)
+        headerRow.addView(chevronTv)
+        card.addView(headerRow)
+
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        devSectionBody = body
+
+        // Branch A: Developer Mode ON -> 3 live Multi-Window toggle rows + 1-tap Open Developer Options
+        val enabledBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        enabledBox.addView(verticalSpacer(8f))
+
+        DevMultiWindowTweak.entries.forEachIndexed { idx, tweak ->
+            val (rowView, pillTv) = buildDevToggleRow(tweak)
+            devTweakStatusViews[tweak] = pillTv
+            enabledBox.addView(rowView)
+            if (idx < DevMultiWindowTweak.entries.lastIndex) {
+                enabledBox.addView(verticalSpacer(5f))
+            }
+        }
+
+        enabledBox.addView(verticalSpacer(7f))
+
+        val openDevOptionsBtn = buildPillActionButton(
+            text = "Open Developer Options",
+            onClick = {
+                closePanel()
+                DeveloperTweaksHelper.openDeveloperOptions(context)
+            },
+        ).apply {
+            setTextColor(COLOR_CYAN)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dpToPx(8f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
+            background = roundedChipDrawable(COLOR_INNER_BG, COLOR_CYAN_BORDER, 10f)
+        }
+        enabledBox.addView(openDevOptionsBtn)
+        devEnabledContainer = enabledBox
+
+        // Branch B: Developer Mode OFF -> Single 1-tap Enable Developer Mode button
+        val disabledBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        disabledBox.addView(verticalSpacer(8f))
+
+        val enableDevBtn = buildPillActionButton(
+            text = "Enable Developer Mode (Open Settings)",
+            onClick = {
+                closePanel()
+                DeveloperTweaksHelper.openEnableDeveloperModeSettings(context)
+            },
+        ).apply {
+            setTextColor(COLOR_AMBER)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setPadding(dpToPx(8f), dpToPx(9f), dpToPx(8f), dpToPx(9f))
+            background = roundedChipDrawable(Color.parseColor("#24F59E0B"), COLOR_AMBER, 10f)
+        }
+        disabledBox.addView(enableDevBtn)
+        devDisabledContainer = disabledBox
+
+        body.addView(enabledBox)
+        body.addView(disabledBox)
+        card.addView(body)
+
+        applyDevSectionExpandedUi()
+        return card
+    }
+
+    private fun buildDevToggleRow(tweak: DevMultiWindowTweak): Pair<LinearLayout, TextView> {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(8f), dpToPx(7f), dpToPx(8f), dpToPx(7f))
+            background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 10f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            setOnClickListener { handleDevTweakToggleClick(tweak) }
+        }
+
+        val labelTv = TextView(context).apply {
+            text = tweak.label
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dpToPx(6f)
+            }
+        }
+
+        val statusPill = TextView(context).apply {
+            text = "OFF"
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dpToPx(7f), dpToPx(2.5f), dpToPx(7f), dpToPx(2.5f))
+            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 7f)
+        }
+
+        row.addView(labelTv)
+        row.addView(statusPill)
+        return row to statusPill
+    }
+
+    private fun applyDevSectionExpandedUi() {
+        devSectionBody?.visibility = if (isDevSectionExpanded) View.VISIBLE else View.GONE
+        devChevronView?.text = if (isDevSectionExpanded) "▾" else "▸"
+    }
+
+    private fun refreshDevMultiWindowUi() {
+        if (!isPanelAdded) return
+        val isDevModeOn = DeveloperTweaksHelper.isDeveloperModeEnabled(context)
+        val isShizukuOn = DeveloperTweaksHelper.isShizukuConnected()
+
+        devStatusChipView?.let { chip ->
+            when {
+                isDevModeOn && isShizukuOn -> {
+                    chip.text = "SHIZUKU"
+                    chip.setTextColor(COLOR_EMERALD)
+                    chip.background = roundedChipDrawable(Color.parseColor("#2410B981"), COLOR_EMERALD, 7f)
+                }
+                isDevModeOn -> {
+                    chip.text = "DEV ON"
+                    chip.setTextColor(COLOR_CYAN)
+                    chip.background = roundedChipDrawable(Color.parseColor("#2400E5FF"), COLOR_CYAN, 7f)
+                }
+                else -> {
+                    chip.text = "DEV OFF"
+                    chip.setTextColor(COLOR_AMBER)
+                    chip.background = roundedChipDrawable(Color.parseColor("#24F59E0B"), COLOR_AMBER, 7f)
+                }
+            }
+        }
+
+        if (isDevModeOn) {
+            devEnabledContainer?.visibility = View.VISIBLE
+            devDisabledContainer?.visibility = View.GONE
+            devTweakStatusViews.forEach { (tweak, pill) ->
+                val enabled = DeveloperTweaksHelper.isTweakEnabled(context, tweak)
+                if (enabled) {
+                    pill.text = "ON"
+                    pill.setTextColor(COLOR_DARK_ON_ACCENT)
+                    pill.background = roundedChipDrawable(COLOR_EMERALD, COLOR_EMERALD, 7f)
+                } else {
+                    pill.text = "OFF"
+                    pill.setTextColor(COLOR_TEXT_SECONDARY)
+                    pill.background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 7f)
+                }
+            }
+        } else {
+            devEnabledContainer?.visibility = View.GONE
+            devDisabledContainer?.visibility = View.VISIBLE
+        }
+        applyDevSectionExpandedUi()
+    }
+
+    private fun handleDevTweakToggleClick(tweak: DevMultiWindowTweak) {
+        if (!DeveloperTweaksHelper.isShizukuConnected()) {
+            closePanel()
+            DeveloperTweaksHelper.openDeveloperOptions(context)
+            return
+        }
+
+        val targetEnable = !DeveloperTweaksHelper.isTweakEnabled(context, tweak)
+        devTweakStatusViews[tweak]?.apply {
+            text = "..."
+            setTextColor(COLOR_CYAN)
+            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_CYAN_BORDER, 7f)
+        }
+
+        try {
+            devTweaksExecutor.execute {
+                val success = DeveloperTweaksHelper.setTweakViaShizuku(context, tweak, targetEnable)
+                mainHandler.post {
+                    refreshDevMultiWindowUi()
+                    val msg = if (success) {
+                        "${tweak.label}: ${if (targetEnable) "ON" else "OFF"}"
+                    } else {
+                        "Unable to toggle ${tweak.label} via Shizuku"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        } catch (_: Exception) {
+            refreshDevMultiWindowUi()
+        }
     }
 
     // -------------------------------------------------------------------------
