@@ -1,5 +1,9 @@
 package com.rahuldebnath.hypershield.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +37,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,8 +57,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
+import com.rahuldebnath.hypershield.gameturbo.ShizukuFpsProvider
+import com.rahuldebnath.hypershield.hardware.DeveloperTweaksHelper
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
@@ -67,6 +84,9 @@ import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 import com.rahuldebnath.hypershield.updater.UpdateInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -79,8 +99,36 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val repoUrl = "https://github.com/debnathrahul18182112-lab/HyperShield"
     val developerGithubUrl = "https://github.com/debnathrahul18182112-lab"
+
+    var hasWriteSecureSettings by remember {
+        mutableStateOf(DeveloperTweaksHelper.hasWriteSecureSettings(context))
+    }
+    var isShizukuConnected by remember {
+        mutableStateOf(DeveloperTweaksHelper.isShizukuConnected())
+    }
+    var isGrantingDirect by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasWriteSecureSettings = DeveloperTweaksHelper.hasWriteSecureSettings(context)
+                isShizukuConnected = DeveloperTweaksHelper.isShizukuConnected()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        val unregisterShizuku = ShizukuFpsProvider.registerStatusListeners {
+            hasWriteSecureSettings = DeveloperTweaksHelper.hasWriteSecureSettings(context)
+            isShizukuConnected = DeveloperTweaksHelper.isShizukuConnected()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregisterShizuku()
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -248,6 +296,217 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = HyperCyan,
                             fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Developer Tweaks Card — 1-Tap Unlock Permanent Direct Toggles (WRITE_SECURE_SETTINGS)
+        item {
+            val copyAdbCommand: () -> Unit = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(
+                    ClipData.newPlainText(
+                        "HyperShield ADB Command",
+                        DeveloperTweaksHelper.ADB_GRANT_WRITE_SECURE_SETTINGS_CMD,
+                    ),
+                )
+                Toast.makeText(
+                    context,
+                    "Copied 1-time ADB command to clipboard",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+
+            ObsidianCard(
+                borderColor = if (hasWriteSecureSettings) HyperEmerald.copy(alpha = 0.45f) else ObsidianBorder,
+                contentPadding = 18.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = "Developer Tweaks",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Toggle Force Resizable, Multi-Window & Freeform directly inside the HUD — survives reboots even with Shizuku OFF.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = if (hasWriteSecureSettings) "Direct Unlocked" else "1-Time Setup",
+                        accentColor = if (hasWriteSecureSettings) HyperEmerald else HyperAmber,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (hasWriteSecureSettings) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = HyperEmerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, HyperEmerald.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Direct Unlocked",
+                                tint = HyperEmerald,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "WRITE_SECURE_SETTINGS active — 1-tap Multi-Window toggles work permanently inside the HUD.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HyperEmerald,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !isGrantingDirect) {
+                                if (isShizukuConnected) {
+                                    isGrantingDirect = true
+                                    scope.launch {
+                                        val granted = withContext(Dispatchers.IO) {
+                                            DeveloperTweaksHelper.grantWriteSecureSettingsViaShizuku(context)
+                                        }
+                                        hasWriteSecureSettings = granted
+                                        isGrantingDirect = false
+                                        val msg = if (granted) {
+                                            "Direct Unlocked! Multi-Window HUD toggles now work permanently even with Shizuku OFF."
+                                        } else {
+                                            "Shizuku grant failed — copy the 1-time ADB command below instead."
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                } else {
+                                    copyAdbCommand()
+                                }
+                            }
+                            .testTag("settings_unlock_direct_toggles_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isShizukuConnected) {
+                            HyperEmerald.copy(alpha = 0.16f)
+                        } else {
+                            HyperAmber.copy(alpha = 0.14f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isShizukuConnected) {
+                                HyperEmerald.copy(alpha = 0.6f)
+                            } else {
+                                HyperAmber.copy(alpha = 0.55f)
+                            },
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            if (isGrantingDirect) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = HyperEmerald,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Granting via Shizuku...",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = HyperEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isShizukuConnected) {
+                                        Icons.Rounded.LockOpen
+                                    } else {
+                                        Icons.Rounded.ContentCopy
+                                    },
+                                    contentDescription = "Unlock Permanent Direct Toggles",
+                                    tint = if (isShizukuConnected) HyperEmerald else HyperAmber,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isShizukuConnected) {
+                                        "Unlock Permanent Direct Toggles (Shizuku)"
+                                    } else {
+                                        "Unlock Permanent Direct Toggles (Copy ADB)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isShizukuConnected) HyperEmerald else HyperAmber,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    ObsidianInnerSurface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { copyAdbCommand() }
+                            .testTag("settings_copy_adb_grant_cmd"),
+                        contentPaddingHorizontal = 12.dp,
+                        contentPaddingVertical = 10.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "1-Time ADB Command (Tap to Copy)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy ADB Command",
+                                tint = HyperCyan,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = DeveloperTweaksHelper.ADB_GRANT_WRITE_SECURE_SETTINGS_CMD,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                            ),
+                            color = HyperCyan,
                         )
                     }
                 }

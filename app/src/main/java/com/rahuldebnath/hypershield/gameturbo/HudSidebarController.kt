@@ -1548,10 +1548,16 @@ class HudSidebarController(
     private fun refreshDevMultiWindowUi() {
         if (!isPanelAdded) return
         val isDevModeOn = DeveloperTweaksHelper.isDeveloperModeEnabled(context)
+        val hasDirect = DeveloperTweaksHelper.hasWriteSecureSettings(context)
         val isShizukuOn = DeveloperTweaksHelper.isShizukuConnected()
 
         devStatusChipView?.let { chip ->
             when {
+                isDevModeOn && hasDirect -> {
+                    chip.text = "DIRECT"
+                    chip.setTextColor(COLOR_EMERALD)
+                    chip.background = roundedChipDrawable(Color.parseColor("#2410B981"), COLOR_EMERALD, 7f)
+                }
                 isDevModeOn && isShizukuOn -> {
                     chip.text = "SHIZUKU"
                     chip.setTextColor(COLOR_EMERALD)
@@ -1593,35 +1599,63 @@ class HudSidebarController(
     }
 
     private fun handleDevTweakToggleClick(tweak: DevMultiWindowTweak) {
-        if (!DeveloperTweaksHelper.isShizukuConnected()) {
-            closePanel()
-            DeveloperTweaksHelper.openDeveloperOptions(context)
+        val targetEnable = !DeveloperTweaksHelper.isTweakEnabled(context, tweak)
+        val stateLabel = if (targetEnable) "ON" else "OFF"
+
+        // Priority 1 (Instant & Permanent — works even with Shizuku OFF)
+        if (DeveloperTweaksHelper.hasWriteSecureSettings(context)) {
+            val ok = DeveloperTweaksHelper.setTweakDirectly(context, tweak, targetEnable)
+            refreshDevMultiWindowUi()
+            val msg = if (ok) {
+                "${tweak.label}: $stateLabel"
+            } else {
+                "Unable to toggle ${tweak.label} directly"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             return
         }
 
-        val targetEnable = !DeveloperTweaksHelper.isTweakEnabled(context, tweak)
-        devTweakStatusViews[tweak]?.apply {
-            text = "..."
-            setTextColor(COLOR_CYAN)
-            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_CYAN_BORDER, 7f)
+        // Priority 2 (Shizuku running & authorized — permanently grant WRITE_SECURE_SETTINGS + toggle)
+        if (DeveloperTweaksHelper.isShizukuConnected()) {
+            devTweakStatusViews[tweak]?.apply {
+                text = "..."
+                setTextColor(COLOR_CYAN)
+                background = roundedChipDrawable(COLOR_CARD_BG, COLOR_CYAN_BORDER, 7f)
+            }
+            try {
+                devTweaksExecutor.execute {
+                    val result = DeveloperTweaksHelper.setTweakViaShizukuAndUnlockDirect(
+                        context = context,
+                        tweak = tweak,
+                        enable = targetEnable,
+                    )
+                    mainHandler.post {
+                        refreshDevMultiWindowUi()
+                        val msg = when {
+                            result.success && result.newlyUnlockedPermanentDirect ->
+                                "${tweak.label}: $stateLabel (Direct Unlocked!)"
+                            result.success ->
+                                "${tweak.label}: $stateLabel"
+                            else ->
+                                "Unable to toggle ${tweak.label} via Shizuku"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (_: Exception) {
+                refreshDevMultiWindowUi()
+            }
+            return
         }
 
-        try {
-            devTweaksExecutor.execute {
-                val success = DeveloperTweaksHelper.setTweakViaShizuku(context, tweak, targetEnable)
-                mainHandler.post {
-                    refreshDevMultiWindowUi()
-                    val msg = if (success) {
-                        "${tweak.label}: ${if (targetEnable) "ON" else "OFF"}"
-                    } else {
-                        "Unable to toggle ${tweak.label} via Shizuku"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                }
-            }
-        } catch (_: Exception) {
-            refreshDevMultiWindowUi()
-        }
+        // Priority 3 (Neither granted — open Developer Options with helpful 1-time grant hint)
+        closePanel()
+        DeveloperTweaksHelper.openDeveloperOptions(context)
+        Toast.makeText(
+            context,
+            "1-time Shizuku or ADB grant in Settings unlocks direct 1-tap toggling",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     // -------------------------------------------------------------------------
