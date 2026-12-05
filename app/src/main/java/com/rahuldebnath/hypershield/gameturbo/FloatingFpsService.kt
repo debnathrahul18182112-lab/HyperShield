@@ -27,6 +27,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -59,6 +60,7 @@ import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.SmartChargingMonitor
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,6 +73,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -88,8 +91,13 @@ class FloatingFpsService : Service() {
     private var fpsNumberView: TextView? = null
     private var fpsUnitView: TextView? = null
     private var frameTimeView: TextView? = null
+    private var thermalBadgeView: TextView? = null
     private var tempView: TextView? = null
     private var sparklineView: FpsSparklineView? = null
+    private var largeMetricsRow: LinearLayout? = null
+    private var largeOnePercentView: TextView? = null
+    private var largeStabilityView: TextView? = null
+    private var largePeakSpikeView: TextView? = null
     private var footerRow: LinearLayout? = null
     private var footerLeftView: TextView? = null
     private var footerRightView: TextView? = null
@@ -204,17 +212,27 @@ class FloatingFpsService : Service() {
         hudSidebarController?.syncControlState(buildHudControlState())
     }
 
-    // High-Precision Nanosecond Frame-Interval, 1% Low FPS & Jank/Stutter Engine
+    // High-Precision Nanosecond Frame-Interval, 1% Low FPS, Frame Stability % & 1s Peak Spike Engine
     private data class FrameDeltaSample(val timestampNs: Long, val deltaNs: Long)
 
     private val windowFrameDeltas = ArrayDeque<FrameDeltaSample>()
+    private val oneSecondFrameDeltas = ArrayDeque<FrameDeltaSample>()
     private val rollingFrameDeltasNs = ArrayDeque<Long>(ROLLING_FRAME_BUFFER_SIZE)
     private var lastFrameTimeNs: Long = 0L
     private var lastUiUpdateNs: Long = 0L
     private var latestFps: Int = 0
     private var latestFrameMs: Float = 0f
     private var latestOnePercentLowFps: Int = 0
+    private var latestFrameStabilityPct: Int = 0
+    private var latestPeakSpikeMs: Float = 0f
     private var latestJankCount: Int = 0
+
+    // Real Offline Hardware Telemetry (polled every 2 seconds while HUD is visible)
+    private var lastSlowTelemetryElapsedMs: Long = 0L
+    private var latestThermalLevel: HudThermalLevel? = null
+    private var latestThermalHeadroom: Float = Float.NaN
+    private var latestPowerWatts: Float = Float.NaN
+    private var latestBatteryTempC: Float = 0f
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -223,7 +241,9 @@ class FloatingFpsService : Service() {
             if (lastFrameTimeNs > 0L) {
                 val frameDeltaNs = (frameTimeNanos - lastFrameTimeNs).coerceAtLeast(1L)
                 if (frameDeltaNs <= MAX_VALID_FRAME_DELTA_NS) {
-                    windowFrameDeltas.addLast(FrameDeltaSample(frameTimeNanos, frameDeltaNs))
+                    val sample = FrameDeltaSample(frameTimeNanos, frameDeltaNs)
+                    windowFrameDeltas.addLast(sample)
+                    oneSecondFrameDeltas.addLast(sample)
                     if (rollingFrameDeltasNs.size >= ROLLING_FRAME_BUFFER_SIZE) {
                         rollingFrameDeltasNs.removeFirst()
                     }
@@ -237,6 +257,12 @@ class FloatingFpsService : Service() {
             val windowCutoffNs = frameTimeNanos - windowSpanNs
             while (windowFrameDeltas.isNotEmpty() && windowFrameDeltas.first().timestampNs < windowCutoffNs) {
                 windowFrameDeltas.removeFirst()
+            }
+
+            // Keep an exact 1-second sliding window for Peak Frame Spike (maxMs) detection
+            val oneSecCutoffNs = frameTimeNanos - ONE_SECOND_NS
+            while (oneSecondFrameDeltas.isNotEmpty() && oneSecondFrameDeltas.first().timestampNs < oneSecCutoffNs) {
+                oneSecondFrameDeltas.removeFirst()
             }
 
             if (lastUiUpdateNs == 0L || (frameTimeNanos - lastUiUpdateNs) >= windowSpanNs) {
@@ -286,17 +312,41 @@ class FloatingFpsService : Service() {
     private fun computeRollingStutterStats(refreshHz: Int) {
         if (rollingFrameDeltasNs.isEmpty()) {
             latestOnePercentLowFps = 0
+            latestFrameStabilityPct = 0
+            latestPeakSpikeMs = 0f
             latestJankCount = 0
             return
         }
-        val expectedBudgetNs = ONE_SECOND_NS.toDouble() / refreshHz.coerceAtLeast(30).toDouble()
+        val safeRefreshHz = refreshHz.coerceAtLeast(30)
+        // Active refresh rate frame budget (1000f / displayHz in ms -> nanoseconds)
+        val expectedBudgetNs = ONE_SECOND_NS.toDouble() / safeRefreshHz.toDouble()
+        val stabilityThresholdNs = expectedBudgetNs * 1.25
         val jankThresholdNs = expectedBudgetNs * 1.5
 
+        var stableCount = 0
         var jank = 0
         for (delta in rollingFrameDeltasNs) {
-            if (delta.toDouble() > jankThresholdNs) jank++
+            val deltaD = delta.toDouble()
+            if (deltaD <= stabilityThresholdNs) stableCount++
+            if (deltaD > jankThresholdNs) jank++
         }
         latestJankCount = jank
+        latestFrameStabilityPct = ((stableCount.toDouble() * 100.0) / rollingFrameDeltasNs.size.toDouble())
+            .roundToInt()
+            .coerceIn(0, 100)
+
+        // Peak Frame Spike (maxMs): slowest frame time in the last 1 second
+        var maxOneSecDeltaNs = 0L
+        for (sample in oneSecondFrameDeltas) {
+            if (sample.deltaNs > maxOneSecDeltaNs) {
+                maxOneSecDeltaNs = sample.deltaNs
+            }
+        }
+        latestPeakSpikeMs = if (maxOneSecDeltaNs > 0L) {
+            (maxOneSecDeltaNs / 1_000_000.0).toFloat().coerceIn(0f, 999.9f)
+        } else {
+            0f
+        }
 
         val sortedDesc = rollingFrameDeltasNs.sortedDescending()
         val slowestSliceCount = max(1, ceil(sortedDesc.size * 0.01).toInt())
@@ -306,7 +356,7 @@ class FloatingFpsService : Service() {
         }
         val avgSlowestNs = (sumSlowestNs.toDouble() / slowestSliceCount.toDouble()).coerceAtLeast(1.0)
         val rawOnePercentLow = (ONE_SECOND_NS.toDouble() / avgSlowestNs).roundToInt()
-        latestOnePercentLowFps = rawOnePercentLow.coerceIn(0, refreshHz)
+        latestOnePercentLowFps = rawOnePercentLow.coerceIn(0, safeRefreshHz)
     }
 
     private fun hasAnyOverlayEnabled(): Boolean =
@@ -870,16 +920,7 @@ class FloatingFpsService : Service() {
             }
             isOverlayAdded = false
         }
-        overlayRoot = null
-        overlayBackground = null
-        fpsNumberView = null
-        fpsUnitView = null
-        frameTimeView = null
-        tempView = null
-        sparklineView = null
-        footerRow = null
-        footerLeftView = null
-        footerRightView = null
+        clearOverlayViews()
         _isServiceRunning.value = false
         super.onDestroy()
     }
@@ -1220,6 +1261,15 @@ class FloatingFpsService : Service() {
             )
         }
 
+        val rightTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
         val frameMsTv = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             setTextColor(COLOR_FRAME_CYAN)
@@ -1229,6 +1279,27 @@ class FloatingFpsService : Service() {
             isSingleLine = true
             text = "0.0 ms"
         }
+
+        val thermalBadgeTv = TextView(this).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(COLOR_EMERALD)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            maxLines = 1
+            isSingleLine = true
+            text = HudThermalLevel.COOL.label
+            setPadding(dpToPx(4f), dpToPx(1.5f), dpToPx(4f), dpToPx(1.5f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dpToPx(4f)
+            }
+        }
+
+        rightTopRow.addView(frameMsTv)
+        rightTopRow.addView(thermalBadgeTv)
 
         val tempTv = TextView(this).apply {
             typeface = Typeface.MONOSPACE
@@ -1242,11 +1313,11 @@ class FloatingFpsService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dpToPx(1.5f)
+                topMargin = dpToPx(2f)
             }
         }
 
-        rightStatsGroup.addView(frameMsTv)
+        rightStatsGroup.addView(rightTopRow)
         rightStatsGroup.addView(tempTv)
 
         topRow.addView(leftFpsGroup)
@@ -1259,9 +1330,62 @@ class FloatingFpsService : Service() {
                 0,
                 1f,
             ).apply {
-                topMargin = dpToPx(6f)
+                topMargin = dpToPx(5f)
             }
         }
+
+        // Large HUD Frame Pacing Row: [ 1% Low 112 ]  [ Stab 98% ]  [ Peak 12.4ms ]
+        val largeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dpToPx(4f)
+            }
+        }
+
+        val largeOnePctTv = TextView(this).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(COLOR_EMERALD)
+            includeFontPadding = false
+            gravity = Gravity.START
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            text = "1% Low 0"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f)
+        }
+
+        val largeStabTv = TextView(this).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(COLOR_EMERALD)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            text = "Stab 0%"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
+        }
+
+        val largePeakTv = TextView(this).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(COLOR_FRAME_CYAN)
+            includeFontPadding = false
+            gravity = Gravity.END
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            text = "Peak --ms"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
+        }
+
+        largeRow.addView(largeOnePctTv)
+        largeRow.addView(largeStabTv)
+        largeRow.addView(largePeakTv)
 
         // Bottom Footer Row: [ Display • 120Hz ]  <--->  [ ↓ 142 KB/s ]
         val footer = LinearLayout(this).apply {
@@ -1271,7 +1395,7 @@ class FloatingFpsService : Service() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dpToPx(5f)
+                topMargin = dpToPx(4f)
             }
         }
 
@@ -1302,6 +1426,7 @@ class FloatingFpsService : Service() {
 
         root.addView(topRow)
         root.addView(sparkline)
+        root.addView(largeRow)
         root.addView(footer)
 
         val initialWidthPx = dpToPx(activeWidthDp.toFloat())
@@ -1381,8 +1506,13 @@ class FloatingFpsService : Service() {
         fpsNumberView = fpsNumTv
         fpsUnitView = fpsUnitTv
         frameTimeView = frameMsTv
+        thermalBadgeView = thermalBadgeTv
         tempView = tempTv
         sparklineView = sparkline
+        largeMetricsRow = largeRow
+        largeOnePercentView = largeOnePctTv
+        largeStabilityView = largeStabTv
+        largePeakSpikeView = largePeakTv
         footerRow = footer
         footerLeftView = footerLeft
         footerRightView = footerRight
@@ -1416,8 +1546,13 @@ class FloatingFpsService : Service() {
         fpsNumberView = null
         fpsUnitView = null
         frameTimeView = null
+        thermalBadgeView = null
         tempView = null
         sparklineView = null
+        largeMetricsRow = null
+        largeOnePercentView = null
+        largeStabilityView = null
+        largePeakSpikeView = null
         footerRow = null
         footerLeftView = null
         footerRightView = null
@@ -1457,29 +1592,41 @@ class FloatingFpsService : Service() {
         val fpsNumSp: Float
         val unitSp: Float
         val rightStatSp: Float
+        val thermalBadgeSp: Float
+        val largeMetricsSp: Float
         val footerSp: Float
+        val showLargeMetrics: Boolean
         val showFooter: Boolean
 
         when (activePreset) {
             FpsOverlayPreset.MINI -> {
                 fpsNumSp = 20f * activeScale
                 unitSp = 10f * activeScale
-                rightStatSp = 10.5f * activeScale
+                rightStatSp = 10f * activeScale
+                thermalBadgeSp = 7.5f * activeScale
+                largeMetricsSp = 9f * activeScale
                 footerSp = 9.5f * activeScale
+                showLargeMetrics = false
                 showFooter = showLivePing || showLiveNetSpeed
             }
             FpsOverlayPreset.MEDIUM -> {
-                fpsNumSp = 25f * activeScale
-                unitSp = 11.5f * activeScale
-                rightStatSp = 11.5f * activeScale
-                footerSp = 10f * activeScale
+                fpsNumSp = 24f * activeScale
+                unitSp = 11f * activeScale
+                rightStatSp = 10.5f * activeScale
+                thermalBadgeSp = 8f * activeScale
+                largeMetricsSp = 9.5f * activeScale
+                footerSp = 9.5f * activeScale
+                showLargeMetrics = false
                 showFooter = true
             }
             FpsOverlayPreset.LARGE -> {
-                fpsNumSp = 28f * activeScale
-                unitSp = 12.5f * activeScale
-                rightStatSp = 12.5f * activeScale
-                footerSp = 10.5f * activeScale
+                fpsNumSp = 27f * activeScale
+                unitSp = 12f * activeScale
+                rightStatSp = 11f * activeScale
+                thermalBadgeSp = 8.5f * activeScale
+                largeMetricsSp = 9.5f * activeScale
+                footerSp = 10f * activeScale
+                showLargeMetrics = true
                 showFooter = true
             }
         }
@@ -1487,22 +1634,28 @@ class FloatingFpsService : Service() {
         fpsNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, fpsNumSp)
         fpsUnit.setTextSize(TypedValue.COMPLEX_UNIT_SP, unitSp)
         frameMs.setTextSize(TypedValue.COMPLEX_UNIT_SP, rightStatSp)
+        thermalBadgeView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, thermalBadgeSp)
         tempTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, rightStatSp)
+        largeOnePercentView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, largeMetricsSp)
+        largeStabilityView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, largeMetricsSp)
+        largePeakSpikeView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, largeMetricsSp)
+        largeMetricsRow?.visibility = if (showLargeMetrics) View.VISIBLE else View.GONE
         footerL.setTextSize(TypedValue.COMPLEX_UNIT_SP, footerSp)
         footerR.setTextSize(TypedValue.COMPLEX_UNIT_SP, footerSp)
         footer.visibility = if (showFooter) View.VISIBLE else View.GONE
 
-        // Compute exact minimum content height so top row & footer never clip or overlap
+        // Compute exact minimum content height so top row, large pacing row & footer never clip
         val topRowHeightPx = maxOf(
             spToPx(fpsNumSp * 1.15f),
-            spToPx(rightStatSp * 2.4f) + dpToPx(2f),
+            spToPx(rightStatSp * 2.5f) + dpToPx(4f),
         )
-        val footerHeightPx = if (showFooter) spToPx(footerSp * 1.3f) + dpToPx(5f) else 0
-        val minTextContainerHeightPx = topRowHeightPx + footerHeightPx + (padV * 2)
+        val largeMetricsHeightPx = if (showLargeMetrics) spToPx(largeMetricsSp * 1.35f) + dpToPx(4f) else 0
+        val footerHeightPx = if (showFooter) spToPx(footerSp * 1.3f) + dpToPx(4f) else 0
+        val minTextContainerHeightPx = topRowHeightPx + largeMetricsHeightPx + footerHeightPx + (padV * 2)
         val finalHeightPx = maxOf(requestedHeightPx, minTextContainerHeightPx)
 
         // Expand/shrink sparkline dynamically to fill remaining space in Medium & Large modes
-        val remainingForSparklinePx = finalHeightPx - minTextContainerHeightPx - dpToPx(6f)
+        val remainingForSparklinePx = finalHeightPx - minTextContainerHeightPx - dpToPx(5f)
         sparklineView?.let { graph ->
             val showSparkline = activePreset != FpsOverlayPreset.MINI && remainingForSparklinePx >= dpToPx(16f)
             graph.visibility = if (showSparkline) View.VISIBLE else View.GONE
@@ -2003,14 +2156,19 @@ class FloatingFpsService : Service() {
         if (isChoreographerActive) return
         isChoreographerActive = true
         windowFrameDeltas.clear()
+        oneSecondFrameDeltas.clear()
         rollingFrameDeltasNs.clear()
         lastFrameTimeNs = 0L
         lastUiUpdateNs = 0L
+        lastSlowTelemetryElapsedMs = 0L
         latestFps = 0
         latestFrameMs = 0f
         latestOnePercentLowFps = 0
+        latestFrameStabilityPct = 0
+        latestPeakSpikeMs = 0f
         latestJankCount = 0
         registerDisplayRefreshListener()
+        sampleOfflineThermalAndPowerIfDue(force = true)
         choreographer.postFrameCallback(frameCallback)
     }
 
@@ -2020,8 +2178,10 @@ class FloatingFpsService : Service() {
         isChoreographerActive = false
         choreographer.removeFrameCallback(frameCallback)
         windowFrameDeltas.clear()
+        oneSecondFrameDeltas.clear()
         rollingFrameDeltasNs.clear()
         lastFrameTimeNs = 0L
+        lastSlowTelemetryElapsedMs = 0L
     }
 
     private fun registerDisplayRefreshListener() {
@@ -2083,18 +2243,9 @@ class FloatingFpsService : Service() {
         val displayJankCount = shizukuSample?.jankCount ?: latestJankCount
         val hasValidSample = usingShizukuGpu || (isChoreographerActive && rollingFrameDeltasNs.isNotEmpty())
 
-        val tempC = if (smartChargeAlarmEnabled) {
-            val battery = HardwareTelemetry.getBatteryTelemetry(this)
-            SmartChargingMonitor.evaluate(
-                context = this,
-                battery = battery,
-                enabled = true,
-                targetPercent = smartChargeTargetPercent,
-            )
-            battery.temperatureC
-        } else {
-            getRealBatteryTempC()
-        }
+        // Sample real offline PowerManager thermal status/headroom + BatteryManager power draw (W) every 2 seconds
+        sampleOfflineThermalAndPowerIfDue(force = false)
+        val tempC = latestBatteryTempC
 
         recordSessionSampleIfActive(clampedFps, tempC, hasValidSample)
 
@@ -2123,6 +2274,7 @@ class FloatingFpsService : Service() {
         val fpsNum = fpsNumberView
         val fpsUnit = fpsUnitView
         val frameMs = frameTimeView
+        val thermalBadge = thermalBadgeView
         val tempTv = tempView
         val footerL = footerLeftView
         val footerR = footerRightView
@@ -2142,14 +2294,71 @@ class FloatingFpsService : Service() {
             fpsUnit.setTextColor(if (usingShizukuGpu) COLOR_FRAME_CYAN else COLOR_TEXT_MUTED)
 
             frameMs.text = if (activePreset == FpsOverlayPreset.MINI) {
-                "%.1fms • 1%% %d".format(displayFrameMs, displayOnePercentLow)
+                String.format(Locale.US, "%.1fms", displayFrameMs)
             } else {
-                "%.1f ms".format(displayFrameMs)
+                String.format(Locale.US, "%.1f ms", displayFrameMs)
             }
-            tempTv.text = "%.1f°C".format(tempC)
-            tempTv.setTextColor(if (thermalTriggered) COLOR_RED else COLOR_TEMP_GOLD)
 
-            footerL.text = "$sourceTag • ${activeHz}Hz • 1% $displayOnePercentLow"
+            thermalBadge?.let { badge ->
+                val level = latestThermalLevel
+                if (level != null) {
+                    badge.visibility = View.VISIBLE
+                    badge.text = level.label
+                    badge.setTextColor(level.textColor)
+                    badge.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dpToPx(6f).toFloat()
+                        setColor(level.bgColor)
+                        setStroke(dpToPx(0.8f), level.textColor)
+                    }
+                } else {
+                    badge.visibility = View.GONE
+                }
+            }
+
+            val tempColor = if (thermalTriggered) COLOR_CORAL_RED else COLOR_TEMP_GOLD
+            if (activePreset == FpsOverlayPreset.MINI || latestPowerWatts.isNaN() || latestPowerWatts <= 0f) {
+                tempTv.text = String.format(Locale.US, "%.1f°C", tempC)
+                tempTv.setTextColor(tempColor)
+            } else {
+                tempTv.text = buildTempAndPowerSpannable(tempC, tempColor, latestPowerWatts)
+            }
+
+            if (activePreset == FpsOverlayPreset.LARGE) {
+                val onePctColor = resolveRefreshRelativeFpsColor(displayOnePercentLow, activeHz)
+                largeOnePercentView?.apply {
+                    text = "1% Low $displayOnePercentLow"
+                    setTextColor(onePctColor)
+                }
+                val stabColor = when {
+                    latestFrameStabilityPct >= 90 -> COLOR_EMERALD
+                    latestFrameStabilityPct >= 75 -> COLOR_AMBER
+                    else -> COLOR_CORAL_RED
+                }
+                largeStabilityView?.apply {
+                    text = "Stab $latestFrameStabilityPct%"
+                    setTextColor(stabColor)
+                }
+                val budgetMs = 1000f / activeHz.toFloat()
+                val peakColor = when {
+                    latestPeakSpikeMs <= 0f -> COLOR_TEXT_MUTED
+                    latestPeakSpikeMs <= budgetMs * 1.25f -> COLOR_FRAME_CYAN
+                    latestPeakSpikeMs <= budgetMs * 2.0f -> COLOR_AMBER
+                    else -> COLOR_CORAL_RED
+                }
+                largePeakSpikeView?.apply {
+                    text = if (latestPeakSpikeMs > 0f) {
+                        String.format(Locale.US, "Peak %.1fms", latestPeakSpikeMs)
+                    } else {
+                        "Peak --ms"
+                    }
+                    setTextColor(peakColor)
+                }
+                footerL.text = "$sourceTag • ${activeHz}Hz"
+            } else {
+                footerL.text = "$sourceTag • ${activeHz}Hz • 1% $displayOnePercentLow"
+            }
+
             if (showLiveNetSpeed && showLivePing) {
                 footerR.visibility = View.VISIBLE
                 footerR.text = buildNetAndPingSpannable(latestNetSpeedText, latestPingMs)
@@ -2166,7 +2375,7 @@ class FloatingFpsService : Service() {
                 footerR.text = if (displayJankCount > 0) {
                     "Jank $displayJankCount"
                 } else {
-                    "RAM %.1fGB".format(getRealFreeRamGb())
+                    String.format(Locale.US, "RAM %.1fGB", getRealFreeRamGb())
                 }
             } else {
                 footerR.visibility = View.GONE
@@ -2177,7 +2386,157 @@ class FloatingFpsService : Service() {
             }
         }
 
-        hudSidebarController?.updateLiveMetrics(clampedFps, activeHz, tempC, latestNetSpeedText)
+        hudSidebarController?.updateLiveMetrics(
+            HudLiveTelemetry(
+                fps = clampedFps,
+                refreshHz = activeHz,
+                tempC = tempC,
+                powerWatts = latestPowerWatts,
+                thermalLevel = latestThermalLevel,
+                thermalHeadroom = latestThermalHeadroom,
+                onePercentLowFps = displayOnePercentLow,
+                frameStabilityPct = latestFrameStabilityPct,
+                peakSpikeMs = latestPeakSpikeMs,
+                netSpeedText = latestNetSpeedText,
+            ),
+        )
+    }
+
+    private fun buildTempAndPowerSpannable(
+        tempC: Float,
+        tempColor: Int,
+        powerWatts: Float,
+    ): CharSequence {
+        val builder = SpannableStringBuilder()
+        builder.append(String.format(Locale.US, "%.1f°C", tempC))
+        builder.setSpan(
+            ForegroundColorSpan(tempColor),
+            0,
+            builder.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        val sepStart = builder.length
+        builder.append(" • ")
+        builder.setSpan(
+            ForegroundColorSpan(COLOR_TEXT_MUTED),
+            sepStart,
+            builder.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        val pwrStart = builder.length
+        builder.append(String.format(Locale.US, "%.1fW", powerWatts))
+        val pwrColor = when {
+            powerWatts >= 7.0f -> COLOR_CORAL_RED
+            powerWatts >= 4.5f -> COLOR_AMBER
+            else -> COLOR_FRAME_CYAN
+        }
+        builder.setSpan(
+            ForegroundColorSpan(pwrColor),
+            pwrStart,
+            builder.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        return builder
+    }
+
+    /**
+     * Reads real offline Android hardware telemetry every 2 seconds while HUD is active:
+     * 1. PowerManager.currentThermalStatus (API 29+) & PowerManager.getThermalHeadroom(10) (API 30+)
+     * 2. BatteryManager.BATTERY_PROPERTY_CURRENT_NOW + voltage (mV) -> real live Power Draw (W)
+     * 3. Battery temperature (°C) & optional Smart Charging evaluation
+     */
+    private fun sampleOfflineThermalAndPowerIfDue(force: Boolean) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force &&
+            lastSlowTelemetryElapsedMs != 0L &&
+            (nowElapsed - lastSlowTelemetryElapsedMs) < SLOW_TELEMETRY_POLL_INTERVAL_MS
+        ) {
+            return
+        }
+        lastSlowTelemetryElapsedMs = nowElapsed
+
+        // 1. Real Thermal Throttling Status & Thermal Headroom (PowerManager API 29+/30+)
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (powerManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            latestThermalLevel = try {
+                when (powerManager.currentThermalStatus) {
+                    PowerManager.THERMAL_STATUS_NONE -> HudThermalLevel.COOL
+                    PowerManager.THERMAL_STATUS_LIGHT -> HudThermalLevel.WARM
+                    PowerManager.THERMAL_STATUS_MODERATE -> HudThermalLevel.THROTTLE
+                    else -> HudThermalLevel.HOT // THERMAL_STATUS_SEVERE or higher
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            latestThermalLevel = null
+        }
+
+        if (powerManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            latestThermalHeadroom = try {
+                val headroom = powerManager.getThermalHeadroom(10)
+                if (headroom.isNaN() || headroom.isInfinite() || headroom < 0f) Float.NaN else headroom
+            } catch (_: Throwable) {
+                Float.NaN
+            }
+        } else {
+            latestThermalHeadroom = Float.NaN
+        }
+
+        // 2. Real Live Battery Temp (°C) + Offline Power Draw (W) with OEM uA/mA scaling
+        if (smartChargeAlarmEnabled) {
+            val battery = HardwareTelemetry.getBatteryTelemetry(this)
+            SmartChargingMonitor.evaluate(
+                context = this,
+                battery = battery,
+                enabled = true,
+                targetPercent = smartChargeTargetPercent,
+            )
+            latestBatteryTempC = battery.temperatureC
+            latestPowerWatts = if (battery.livePowerWatts in 0.05f..200f) battery.livePowerWatts else Float.NaN
+        } else {
+            val batteryIntent = try {
+                registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            } catch (_: Exception) {
+                null
+            }
+            val rawTemp = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+            latestBatteryTempC = rawTemp / 10f
+
+            val rawVoltage = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+            val voltageMv = when {
+                rawVoltage <= 0 -> 0
+                rawVoltage in 1..20 -> rawVoltage * 1_000
+                rawVoltage > 100_000 -> rawVoltage / 1_000
+                else -> rawVoltage
+            }
+
+            val batteryManager = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val rawCurrentNow = try {
+                batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Int.MIN_VALUE
+            } catch (_: Throwable) {
+                Int.MIN_VALUE
+            }
+            val rawCurrent = if (rawCurrentNow == Int.MIN_VALUE || rawCurrentNow == 0) {
+                try {
+                    batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE) ?: Int.MIN_VALUE
+                } catch (_: Throwable) {
+                    Int.MIN_VALUE
+                }
+            } else {
+                rawCurrentNow
+            }
+
+            latestPowerWatts = if (voltageMv > 0 && rawCurrent != Int.MIN_VALUE && rawCurrent != 0) {
+                val absCurrent = abs(rawCurrent.toLong())
+                // Standard Android reports microamps (µA); some OEMs report milliamps (mA)
+                val currentMa = if (absCurrent > 20_000L) absCurrent / 1_000.0 else absCurrent.toDouble()
+                val watts = (voltageMv.toDouble() * currentMa) / 1_000_000.0
+                if (watts in 0.05..200.0) watts.toFloat() else Float.NaN
+            } else {
+                Float.NaN
+            }
+        }
     }
 
     private fun resolvePingTextAndColor(pingMs: Int): Pair<String, Int> = when {
@@ -2328,6 +2687,7 @@ class FloatingFpsService : Service() {
         private const val MAX_VALID_FRAME_DELTA_NS = 2_000_000_000L
         private const val ROLLING_FRAME_BUFFER_SIZE = 100
         private const val RESPONSIVE_HUD_UPDATE_MS = 400L
+        private const val SLOW_TELEMETRY_POLL_INTERVAL_MS = 2_000L
         private const val SHIZUKU_POLL_INTERVAL_MS = 1_000L
         private const val SHIZUKU_STALE_TIMEOUT_MS = 3_000L
         private const val PING_POLL_INTERVAL_MS = 2_500L
@@ -2376,6 +2736,7 @@ class FloatingFpsService : Service() {
         private val COLOR_FRAME_CYAN = Color.parseColor("#22D3EE")
         private val COLOR_TEXT_MUTED = Color.parseColor("#94A3B8")
         private val COLOR_RED = Color.parseColor("#EF4444")
+        private val COLOR_CORAL_RED = Color.parseColor("#FF5C5C")
         private val COLOR_BORDER_NORMAL = Color.parseColor("#8000E5FF")
 
         private val _isServiceRunning = MutableStateFlow(false)

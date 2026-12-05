@@ -15,7 +15,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -31,8 +34,33 @@ import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+enum class HudThermalLevel(
+    val label: String,
+    val textColor: Int,
+    val bgColor: Int,
+) {
+    COOL("COOL", Color.parseColor("#10B981"), Color.parseColor("#2410B981")),
+    WARM("WARM", Color.parseColor("#00E5FF"), Color.parseColor("#2400E5FF")),
+    THROTTLE("THROTTLE", Color.parseColor("#F59E0B"), Color.parseColor("#29F59E0B")),
+    HOT("HOT!", Color.parseColor("#FF5C5C"), Color.parseColor("#33FF5C5C")),
+}
+
+data class HudLiveTelemetry(
+    val fps: Int = 0,
+    val refreshHz: Int = 60,
+    val tempC: Float = 0f,
+    val powerWatts: Float = Float.NaN,
+    val thermalLevel: HudThermalLevel? = null,
+    val thermalHeadroom: Float = Float.NaN,
+    val onePercentLowFps: Int = 0,
+    val frameStabilityPct: Int = 0,
+    val peakSpikeMs: Float = 0f,
+    val netSpeedText: String = "↓ 0 B/s",
+)
 
 data class HudControlState(
     val isFpsPillVisible: Boolean = false,
@@ -124,8 +152,13 @@ class HudSidebarController(
 
     // Tab 1 (Quick) views
     private var panelFpsValueView: TextView? = null
-    private var panelTempValueView: TextView? = null
+    private var panelTempPowerValueView: TextView? = null
+    private var panelThermalBadgeView: TextView? = null
+    private var panelOnePercentLowView: TextView? = null
+    private var panelStabilityView: TextView? = null
+    private var panelPeakSpikeView: TextView? = null
     private var panelNetValueView: TextView? = null
+    private var panelHeadroomValueView: TextView? = null
     private var fpsPillToggleButton: TextView? = null
     private var lockTouchToggleButton: TextView? = null
     private var dndToggleButton: TextView? = null
@@ -162,10 +195,7 @@ class HudSidebarController(
     private var crosshairOpacitySeekBar: SeekBar? = null
     private var crosshairOffsetLabel: TextView? = null
 
-    private var latestFps: Int = 0
-    private var latestRefreshHz: Int = 60
-    private var latestTempC: Float = 0f
-    private var latestNetSpeed: String = "↓ 0 B/s"
+    private var latestTelemetry: HudLiveTelemetry = HudLiveTelemetry()
 
     val isPanelOpen: Boolean
         get() = isPanelAdded
@@ -234,35 +264,143 @@ class HudSidebarController(
         }
     }
 
-    fun updateLiveMetrics(fps: Int, refreshHz: Int, tempC: Float, netSpeedText: String) {
-        latestFps = fps
-        latestRefreshHz = refreshHz
-        latestTempC = tempC
-        latestNetSpeed = netSpeedText
+    fun updateLiveMetrics(telemetry: HudLiveTelemetry) {
+        latestTelemetry = telemetry
         if (!isPanelAdded) return
 
-        val fpsColor = when {
-            fps >= 55 -> COLOR_EMERALD
-            fps >= 35 -> COLOR_AMBER
-            else -> COLOR_RED
-        }
+        val safeRefresh = telemetry.refreshHz.coerceAtLeast(30)
+        val fpsColor = resolveRefreshRelativeColor(telemetry.fps, safeRefresh)
         panelFpsValueView?.apply {
-            text = "$fps/${refreshHz}Hz"
+            text = "${telemetry.fps}/${safeRefresh}Hz"
             setTextColor(fpsColor)
         }
+
         val state = controlStateProvider()
         val tempColor = when {
-            state.thermalAlertEnabled && tempC >= state.thermalAlertThresholdC.toFloat() -> COLOR_RED
-            tempC >= 42f -> COLOR_RED
-            tempC >= 38f -> COLOR_AMBER
+            state.thermalAlertEnabled && telemetry.tempC >= state.thermalAlertThresholdC.toFloat() -> COLOR_CORAL_RED
+            telemetry.tempC >= 42f -> COLOR_CORAL_RED
+            telemetry.tempC >= 38f -> COLOR_AMBER
             else -> COLOR_GOLD
         }
-        panelTempValueView?.apply {
-            text = "%.1f°C".format(tempC)
-            setTextColor(tempColor)
+        panelTempPowerValueView?.text = buildTempAndPowerSpannable(
+            tempC = telemetry.tempC,
+            tempColor = tempColor,
+            powerWatts = telemetry.powerWatts,
+        )
+
+        panelThermalBadgeView?.let { badge ->
+            val level = telemetry.thermalLevel
+            if (level != null) {
+                badge.text = level.label
+                badge.setTextColor(level.textColor)
+                badge.background = roundedChipDrawable(level.bgColor, level.textColor, 8f)
+            } else {
+                badge.text = "N/A"
+                badge.setTextColor(COLOR_TEXT_SECONDARY)
+                badge.background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 8f)
+            }
         }
-        panelNetValueView?.text = netSpeedText
+
+        val onePctColor = resolveRefreshRelativeColor(telemetry.onePercentLowFps, safeRefresh)
+        panelOnePercentLowView?.apply {
+            text = "${telemetry.onePercentLowFps} FPS"
+            setTextColor(onePctColor)
+        }
+
+        val stabColor = when {
+            telemetry.frameStabilityPct >= 90 -> COLOR_EMERALD
+            telemetry.frameStabilityPct >= 75 -> COLOR_AMBER
+            else -> COLOR_CORAL_RED
+        }
+        panelStabilityView?.apply {
+            text = "${telemetry.frameStabilityPct}%"
+            setTextColor(stabColor)
+        }
+
+        val budgetMs = 1000f / safeRefresh.toFloat()
+        val peakColor = when {
+            telemetry.peakSpikeMs <= 0f -> COLOR_TEXT_SECONDARY
+            telemetry.peakSpikeMs <= budgetMs * 1.25f -> COLOR_CYAN
+            telemetry.peakSpikeMs <= budgetMs * 2.0f -> COLOR_AMBER
+            else -> COLOR_CORAL_RED
+        }
+        panelPeakSpikeView?.apply {
+            text = if (telemetry.peakSpikeMs > 0f) {
+                String.format(Locale.US, "%.1f ms", telemetry.peakSpikeMs)
+            } else {
+                "-- ms"
+            }
+            setTextColor(peakColor)
+        }
+
+        panelNetValueView?.text = "NET ${telemetry.netSpeedText}"
+        panelHeadroomValueView?.let { hrView ->
+            if (!telemetry.thermalHeadroom.isNaN() && telemetry.thermalHeadroom >= 0f) {
+                val headroomPct = (telemetry.thermalHeadroom * 100f).roundToInt().coerceIn(0, 150)
+                val hrColor = when {
+                    headroomPct >= 95 -> COLOR_CORAL_RED
+                    headroomPct >= 75 -> COLOR_AMBER
+                    headroomPct >= 50 -> COLOR_CYAN
+                    else -> COLOR_EMERALD
+                }
+                hrView.visibility = View.VISIBLE
+                hrView.text = "THERM ${headroomPct}%"
+                hrView.setTextColor(hrColor)
+            } else {
+                hrView.visibility = View.GONE
+            }
+        }
+
         refreshDndButtonUi()
+    }
+
+    private fun resolveRefreshRelativeColor(fps: Int, refreshHz: Int): Int {
+        val ratio = fps.toFloat() / refreshHz.coerceAtLeast(30).toFloat()
+        return when {
+            fps < 30 || ratio < 0.50f -> COLOR_CORAL_RED
+            ratio < 0.85f -> COLOR_AMBER
+            else -> COLOR_EMERALD
+        }
+    }
+
+    private fun buildTempAndPowerSpannable(
+        tempC: Float,
+        tempColor: Int,
+        powerWatts: Float,
+    ): CharSequence {
+        val builder = SpannableStringBuilder()
+        val tempText = String.format(Locale.US, "%.1f°C", tempC)
+        builder.append(tempText)
+        builder.setSpan(
+            ForegroundColorSpan(tempColor),
+            0,
+            builder.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        if (!powerWatts.isNaN() && powerWatts > 0f) {
+            val sepStart = builder.length
+            builder.append(" • ")
+            builder.setSpan(
+                ForegroundColorSpan(COLOR_TEXT_SECONDARY),
+                sepStart,
+                builder.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            val pwrStart = builder.length
+            builder.append(String.format(Locale.US, "%.1fW", powerWatts))
+            val pwrColor = when {
+                powerWatts >= 7.0f -> COLOR_CORAL_RED
+                powerWatts >= 4.5f -> COLOR_AMBER
+                else -> COLOR_CYAN
+            }
+            builder.setSpan(
+                ForegroundColorSpan(pwrColor),
+                pwrStart,
+                builder.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        return builder
     }
 
     fun syncControlState(state: HudControlState = controlStateProvider()) {
@@ -661,7 +799,7 @@ class HudSidebarController(
             isPanelAdded = true
             onPanelOpenChanged(true)
             syncControlState()
-            updateLiveMetrics(latestFps, latestRefreshHz, latestTempC, latestNetSpeed)
+            updateLiveMetrics(latestTelemetry)
         } catch (_: Exception) {
             isPanelAdded = false
             panelView = null
@@ -690,8 +828,13 @@ class HudSidebarController(
         crosshairStyleButtons.clear()
         crosshairSwatchViews.clear()
         panelFpsValueView = null
-        panelTempValueView = null
+        panelTempPowerValueView = null
+        panelThermalBadgeView = null
+        panelOnePercentLowView = null
+        panelStabilityView = null
+        panelPeakSpikeView = null
         panelNetValueView = null
+        panelHeadroomValueView = null
         fpsPillToggleButton = null
         lockTouchToggleButton = null
         dndToggleButton = null
@@ -888,7 +1031,7 @@ class HudSidebarController(
             )
         }
 
-        // Compact 3-column Live Stats Row: Display FPS/Hz | Temp °C | Net Speed
+        // Row 1: Primary Hardware & Thermal Strip: FPS/Hz | Temp °C • Power W | Thermal Badge
         val statsRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -896,29 +1039,129 @@ class HudSidebarController(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        val (fpsCard, fpsValueTv) = buildCompactMetricCard("FPS/Hz", "$latestFps/${latestRefreshHz}Hz", COLOR_EMERALD)
-        val (tempCard, tempValueTv) = buildCompactMetricCard("TEMP", "%.1f°C".format(latestTempC), COLOR_GOLD)
-        val (netCard, netValueTv) = buildCompactMetricCard("NET", latestNetSpeed, COLOR_CYAN)
-        panelFpsValueView = fpsValueTv
-        panelTempValueView = tempValueTv
-        panelNetValueView = netValueTv
+        val (fpsCard, fpsValueTv) = buildCompactMetricCard(
+            label = "FPS/Hz",
+            initialValue = "${latestTelemetry.fps}/${latestTelemetry.refreshHz}Hz",
+            valueColor = COLOR_EMERALD,
+            valueTextSp = 11.5f,
+        )
+        val (tempCard, tempPowerValueTv) = buildCompactMetricCard(
+            label = "TEMP • PWR",
+            initialValue = String.format(Locale.US, "%.1f°C", latestTelemetry.tempC),
+            valueColor = COLOR_GOLD,
+            valueTextSp = 11f,
+        )
+        val (thermalCard, thermalBadgeTv) = buildThermalBadgeCard(latestTelemetry.thermalLevel)
 
-        fpsCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+        panelFpsValueView = fpsValueTv
+        panelTempPowerValueView = tempPowerValueTv
+        panelThermalBadgeView = thermalBadgeTv
+
+        fpsCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.95f).apply {
             marginEnd = dpToPx(4f)
         }
-        tempCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+        tempCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.25f).apply {
             marginStart = dpToPx(2f)
             marginEnd = dpToPx(2f)
         }
-        netCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+        thermalCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.85f).apply {
             marginStart = dpToPx(4f)
         }
         statsRow.addView(fpsCard)
         statsRow.addView(tempCard)
-        statsRow.addView(netCard)
+        statsRow.addView(thermalCard)
         container.addView(statsRow)
 
-        container.addView(verticalSpacer(10f))
+        container.addView(verticalSpacer(6f))
+
+        // Row 2: Frame Pacing Diagnostics: 1% Low | Stab % | Peak ms
+        val pacingRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val (onePctCard, onePctTv) = buildCompactMetricCard(
+            label = "1% LOW",
+            initialValue = "${latestTelemetry.onePercentLowFps} FPS",
+            valueColor = COLOR_EMERALD,
+            valueTextSp = 11.5f,
+        )
+        val (stabCard, stabTv) = buildCompactMetricCard(
+            label = "STAB %",
+            initialValue = "${latestTelemetry.frameStabilityPct}%",
+            valueColor = COLOR_EMERALD,
+            valueTextSp = 11.5f,
+        )
+        val (peakCard, peakTv) = buildCompactMetricCard(
+            label = "PEAK ms",
+            initialValue = if (latestTelemetry.peakSpikeMs > 0f) {
+                String.format(Locale.US, "%.1f ms", latestTelemetry.peakSpikeMs)
+            } else {
+                "-- ms"
+            },
+            valueColor = COLOR_CYAN,
+            valueTextSp = 11.5f,
+        )
+        panelOnePercentLowView = onePctTv
+        panelStabilityView = stabTv
+        panelPeakSpikeView = peakTv
+
+        onePctCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dpToPx(4f)
+        }
+        stabCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dpToPx(2f)
+            marginEnd = dpToPx(2f)
+        }
+        peakCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dpToPx(4f)
+        }
+        pacingRow.addView(onePctCard)
+        pacingRow.addView(stabCard)
+        pacingRow.addView(peakCard)
+        container.addView(pacingRow)
+
+        container.addView(verticalSpacer(6f))
+
+        // Row 3: Compact Net Speed + Thermal Headroom Strip
+        val netStrip = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(10f), dpToPx(5f), dpToPx(10f), dpToPx(5f))
+            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 10f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val netTv = TextView(context).apply {
+            text = "NET ${latestTelemetry.netSpeedText}"
+            setTextColor(COLOR_CYAN)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val headroomTv = TextView(context).apply {
+            text = ""
+            setTextColor(COLOR_EMERALD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.END
+            visibility = View.GONE
+            setPadding(dpToPx(8f), 0, 0, 0)
+        }
+        panelNetValueView = netTv
+        panelHeadroomValueView = headroomTv
+        netStrip.addView(netTv)
+        netStrip.addView(headroomTv)
+        container.addView(netStrip)
+
+        container.addView(verticalSpacer(8f))
 
         // 2-column quick toggle pills: FPS Pill ON/OFF & Lock Touch-Through ON/OFF
         val toggleRow = LinearLayout(context).apply {
@@ -1679,24 +1922,25 @@ class HudSidebarController(
         label: String,
         initialValue: String,
         valueColor: Int,
+        valueTextSp: Float = 12.5f,
     ): Pair<LinearLayout, TextView> {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dpToPx(6f), dpToPx(8f), dpToPx(6f), dpToPx(8f))
+            gravity = Gravity.CENTER
+            setPadding(dpToPx(5f), dpToPx(7f), dpToPx(5f), dpToPx(7f))
             background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 12f)
         }
         val labelTv = TextView(context).apply {
             text = label
             setTextColor(COLOR_TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             maxLines = 1
         }
         val valueTv = TextView(context).apply {
             text = initialValue
             setTextColor(valueColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, valueTextSp)
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1705,6 +1949,42 @@ class HudSidebarController(
         card.addView(verticalSpacer(3f))
         card.addView(valueTv)
         return card to valueTv
+    }
+
+    private fun buildThermalBadgeCard(
+        initialLevel: HudThermalLevel?,
+    ): Pair<LinearLayout, TextView> {
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dpToPx(5f), dpToPx(7f), dpToPx(5f), dpToPx(7f))
+            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 12f)
+        }
+        val labelTv = TextView(context).apply {
+            text = "THERMAL"
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            maxLines = 1
+        }
+        val badgeTv = TextView(context).apply {
+            text = initialLevel?.label ?: "N/A"
+            gravity = Gravity.CENTER
+            setTextColor(initialLevel?.textColor ?: COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dpToPx(5f), dpToPx(2f), dpToPx(5f), dpToPx(2f))
+            maxLines = 1
+            background = if (initialLevel != null) {
+                roundedChipDrawable(initialLevel.bgColor, initialLevel.textColor, 8f)
+            } else {
+                roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 8f)
+            }
+        }
+        card.addView(labelTv)
+        card.addView(verticalSpacer(3f))
+        card.addView(badgeTv)
+        return card to badgeTv
     }
 
     private fun buildInnerCard(): LinearLayout = LinearLayout(context).apply {
@@ -2015,6 +2295,7 @@ class HudSidebarController(
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
         private val COLOR_GOLD = Color.parseColor("#FBBF24")
         private val COLOR_RED = Color.parseColor("#EF4444")
+        private val COLOR_CORAL_RED = Color.parseColor("#FF5C5C")
         private val COLOR_DARK_ON_ACCENT = Color.parseColor("#001B20")
         private val COLOR_TEXT_PRIMARY = Color.parseColor("#F1F5F9")
         private val COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8")
