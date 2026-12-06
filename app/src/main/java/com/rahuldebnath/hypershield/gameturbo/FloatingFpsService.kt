@@ -152,6 +152,9 @@ class FloatingFpsService : Service() {
     private var lastTrafficRxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
     private var lastTrafficTxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
     private var lastTrafficSampleElapsedMs: Long = 0L
+    private var smoothedNetBytesPerSec: Double = 0.0
+    private var lastNetArrow: String = "↓"
+    private var consecutiveZeroTrafficTicks: Int = 0
     private var latestNetSpeedText: String = "↓ 0 B/s"
 
     // Real Live TCP Network Ping (ms) Engine
@@ -2581,18 +2584,28 @@ class FloatingFpsService : Service() {
         lastTrafficRxBytes = TrafficStats.UNSUPPORTED.toLong()
         lastTrafficTxBytes = TrafficStats.UNSUPPORTED.toLong()
         lastTrafficSampleElapsedMs = 0L
+        smoothedNetBytesPerSec = 0.0
+        lastNetArrow = "↓"
+        consecutiveZeroTrafficTicks = 0
         latestNetSpeedText = "↓ 0 B/s"
     }
 
     private fun sampleLiveNetSpeed(): String {
         val now = SystemClock.elapsedRealtime()
+        val prevElapsed = lastTrafficSampleElapsedMs
+
+        // Decouple TrafficStats reads from fast 0.5s FPS ticks so kernel ~1s counter flushes never flicker to 0 B/s
+        if (prevElapsed != 0L && (now - prevElapsed) < MIN_TRAFFIC_SAMPLE_INTERVAL_MS) {
+            return latestNetSpeedText
+        }
+
         val rx = TrafficStats.getTotalRxBytes()
         val tx = TrafficStats.getTotalTxBytes()
         if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
-            return "↓ 0 B/s"
+            resetTrafficCounters()
+            return latestNetSpeedText
         }
 
-        val prevElapsed = lastTrafficSampleElapsedMs
         val prevRx = lastTrafficRxBytes
         val prevTx = lastTrafficTxBytes
 
@@ -2600,25 +2613,59 @@ class FloatingFpsService : Service() {
         lastTrafficTxBytes = tx
         lastTrafficSampleElapsedMs = now
 
-        if (prevElapsed == 0L || prevRx == TrafficStats.UNSUPPORTED.toLong() || prevTx == TrafficStats.UNSUPPORTED.toLong()) {
+        if (prevElapsed == 0L ||
+            prevRx == TrafficStats.UNSUPPORTED.toLong() ||
+            prevTx == TrafficStats.UNSUPPORTED.toLong()
+        ) {
             return latestNetSpeedText
         }
 
-        val deltaMs = (now - prevElapsed).coerceAtLeast(100L)
+        val elapsedMs = now - prevElapsed
+        if (elapsedMs < MIN_TRAFFIC_SAMPLE_INTERVAL_MS) {
+            return latestNetSpeedText
+        }
+
         val deltaRx = (rx - prevRx).coerceAtLeast(0L)
         val deltaTx = (tx - prevTx).coerceAtLeast(0L)
-        val rxPerSec = (deltaRx * 1_000L) / deltaMs
-        val txPerSec = (deltaTx * 1_000L) / deltaMs
+        val rxPerSec = (deltaRx * 1_000L) / elapsedMs
+        val txPerSec = (deltaTx * 1_000L) / elapsedMs
 
-        return if (rxPerSec == 0L && txPerSec > 0L) {
-            formatCompactSpeed(txPerSec, "↑")
-        } else {
-            formatCompactSpeed(rxPerSec, "↓")
+        val rawBytesPerSec: Long
+        val arrow: String
+        when {
+            rxPerSec > 0L -> {
+                rawBytesPerSec = rxPerSec
+                arrow = "↓"
+            }
+            txPerSec > 0L -> {
+                rawBytesPerSec = txPerSec
+                arrow = "↑"
+            }
+            else -> {
+                consecutiveZeroTrafficTicks += 1
+                if (consecutiveZeroTrafficTicks >= 2 || smoothedNetBytesPerSec <= 0.0) {
+                    smoothedNetBytesPerSec = 0.0
+                    lastNetArrow = "↓"
+                    return "↓ 0 B/s"
+                }
+                // Single 1s zero tick right after active traffic: decay smoothly for 1 tick before zeroing
+                smoothedNetBytesPerSec *= 0.85
+                return formatCompactSpeed(smoothedNetBytesPerSec.toLong().coerceAtLeast(0L), lastNetArrow)
+            }
         }
+
+        consecutiveZeroTrafficTicks = 0
+        lastNetArrow = arrow
+        smoothedNetBytesPerSec = if (smoothedNetBytesPerSec <= 0.0) {
+            rawBytesPerSec.toDouble()
+        } else {
+            (0.7 * rawBytesPerSec.toDouble()) + (0.3 * smoothedNetBytesPerSec)
+        }
+        return formatCompactSpeed(smoothedNetBytesPerSec.toLong().coerceAtLeast(0L), arrow)
     }
 
     private fun formatCompactSpeed(bytesPerSec: Long, arrow: String): String = when {
-        bytesPerSec >= 1_048_576L -> "$arrow %.1f MB/s".format(bytesPerSec / 1_048_576.0)
+        bytesPerSec >= 1_048_576L -> String.format(Locale.US, "%s %.1f MB/s", arrow, bytesPerSec / 1_048_576.0)
         bytesPerSec >= 1_024L -> "$arrow ${bytesPerSec / 1_024L} KB/s"
         else -> "$arrow $bytesPerSec B/s"
     }
@@ -2687,6 +2734,7 @@ class FloatingFpsService : Service() {
         private const val MAX_VALID_FRAME_DELTA_NS = 2_000_000_000L
         private const val ROLLING_FRAME_BUFFER_SIZE = 100
         private const val RESPONSIVE_HUD_UPDATE_MS = 400L
+        private const val MIN_TRAFFIC_SAMPLE_INTERVAL_MS = 1_000L
         private const val SLOW_TELEMETRY_POLL_INTERVAL_MS = 2_000L
         private const val SHIZUKU_POLL_INTERVAL_MS = 1_000L
         private const val SHIZUKU_STALE_TIMEOUT_MS = 3_000L
