@@ -149,6 +149,8 @@ fun HyperShieldApp(
     val storage by viewModel.storageTelemetry.collectAsStateWithLifecycle()
     val ram by viewModel.ramTelemetry.collectAsStateWithLifecycle()
     val battery by viewModel.batteryTelemetry.collectAsStateWithLifecycle()
+    val batteryCurvePoints by viewModel.batteryCurvePoints.collectAsStateWithLifecycle()
+    val chargerSpeedTestState by viewModel.chargerSpeedTestState.collectAsStateWithLifecycle()
     val isPowerSaveMode by viewModel.isPowerSaveMode.collectAsStateWithLifecycle()
     val report by viewModel.diagnosticReport.collectAsStateWithLifecycle()
     val isScanningHome by viewModel.isScanningHome.collectAsStateWithLifecycle()
@@ -431,10 +433,14 @@ fun HyperShieldApp(
             composable(ROUTE_BATTERY) {
                 BatteryScreen(
                     battery = battery,
+                    batteryCurvePoints = batteryCurvePoints,
+                    chargerTestState = chargerSpeedTestState,
                     deviceInfo = deviceInfo,
                     ram = ram,
                     isPowerSaveMode = isPowerSaveMode,
                     settings = settings,
+                    onStartChargerTest = { viewModel.startChargerSpeedTest() },
+                    onStopChargerTest = { viewModel.stopChargerSpeedTest() },
                     onToggleSmartChargeAlarm = { viewModel.setSmartChargeAlarmEnabled(it) },
                     onSelectSmartChargeTarget = { viewModel.setSmartChargeTargetPercent(it) },
                 )
@@ -509,6 +515,8 @@ fun HyperShieldApp(
                     updateInfo = updateInfo,
                     isCheckingUpdate = isCheckingUpdate,
                     updateStatusMessage = updateStatusMessage,
+                    customPrivateDns = settings.customPrivateDns,
+                    onSaveCustomPrivateDns = { viewModel.setCustomPrivateDns(it) },
                     onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
                     onOpenUpdateDialog = { viewModel.openUpdateDialogIfAvailable() },
                 )

@@ -35,9 +35,13 @@ import android.widget.Toast
 import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
+import com.rahuldebnath.hypershield.hardware.AnimationSpeedOption
 import com.rahuldebnath.hypershield.hardware.DevMultiWindowTweak
 import com.rahuldebnath.hypershield.hardware.DeveloperTweaksHelper
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
+import com.rahuldebnath.hypershield.hardware.PowerTweakApplyOutcome
+import com.rahuldebnath.hypershield.hardware.PrivateDnsPreset
+import com.rahuldebnath.hypershield.hardware.RefreshRateLockOption
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -87,6 +91,7 @@ data class HudControlState(
     val crosshairOpacity: Float = HyperShieldSettingsState.DEFAULT_CROSSHAIR_OPACITY,
     val crosshairOffsetX: Int = 0,
     val crosshairOffsetY: Int = 0,
+    val customPrivateDns: String = "",
 )
 
 interface HudControlCallbacks {
@@ -178,6 +183,9 @@ class HudSidebarController(
     private var devEnabledContainer: LinearLayout? = null
     private var devDisabledContainer: LinearLayout? = null
     private val devTweakStatusViews = mutableMapOf<DevMultiWindowTweak, TextView>()
+    private val animSpeedButtons = mutableMapOf<AnimationSpeedOption, TextView>()
+    private val refreshLockButtons = mutableMapOf<RefreshRateLockOption, TextView>()
+    private val privateDnsButtons = mutableMapOf<PrivateDnsPreset, TextView>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val devTweaksExecutor = Executors.newSingleThreadExecutor()
@@ -849,6 +857,9 @@ class HudSidebarController(
         crosshairStyleButtons.clear()
         crosshairSwatchViews.clear()
         devTweakStatusViews.clear()
+        animSpeedButtons.clear()
+        refreshLockButtons.clear()
+        privateDnsButtons.clear()
         panelFpsValueView = null
         panelTempPowerValueView = null
         panelThermalBadgeView = null
@@ -898,6 +909,9 @@ class HudSidebarController(
         crosshairStyleButtons.clear()
         crosshairSwatchViews.clear()
         devTweakStatusViews.clear()
+        animSpeedButtons.clear()
+        refreshLockButtons.clear()
+        privateDnsButtons.clear()
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1357,7 +1371,7 @@ class HudSidebarController(
 
         container.addView(verticalSpacer(10f))
 
-        // Collapsible / Compact "Dev & Multi-Window" Section
+        // Collapsible / Compact "Dev & Power" Section
         container.addView(buildDevMultiWindowCard())
 
         return container
@@ -1381,7 +1395,7 @@ class HudSidebarController(
         }
 
         val titleTv = TextView(context).apply {
-            text = "Dev & Multi-Window"
+            text = "Dev & Power"
             setTextColor(COLOR_TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -1428,6 +1442,35 @@ class HudSidebarController(
             )
         }
         devSectionBody = body
+
+        // Power Tweaks 1-Tap Pill Rows (Anim | Hz | DNS)
+        body.addView(verticalSpacer(8f))
+        body.addView(
+            buildCompactPowerPillRow(
+                label = "Anim",
+                items = AnimationSpeedOption.entries.map { it to it.shortLabel },
+                targetMap = animSpeedButtons,
+                onSelect = { opt -> handleAnimationSpeedClick(opt) },
+            ),
+        )
+        body.addView(verticalSpacer(5f))
+        body.addView(
+            buildCompactPowerPillRow(
+                label = "Hz",
+                items = RefreshRateLockOption.entries.map { it to it.shortLabel },
+                targetMap = refreshLockButtons,
+                onSelect = { opt -> handleRefreshRateLockClick(opt) },
+            ),
+        )
+        body.addView(verticalSpacer(5f))
+        body.addView(
+            buildCompactPowerPillRow(
+                label = "DNS",
+                items = PrivateDnsPreset.entries.map { it to it.shortLabel },
+                targetMap = privateDnsButtons,
+                onSelect = { preset -> handlePrivateDnsClick(preset) },
+            ),
+        )
 
         // Branch A: Developer Mode ON -> 3 live Multi-Window toggle rows + 1-tap Open Developer Options
         val enabledBox = LinearLayout(context).apply {
@@ -1500,6 +1543,64 @@ class HudSidebarController(
         return card
     }
 
+    private fun <T> buildCompactPowerPillRow(
+        label: String,
+        items: List<Pair<T, String>>,
+        targetMap: MutableMap<T, TextView>,
+        onSelect: (T) -> Unit,
+    ): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(7f), dpToPx(5f), dpToPx(7f), dpToPx(5f))
+            background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 10f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val labelTv = TextView(context).apply {
+            text = "$label:"
+            setTextColor(COLOR_TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(dpToPx(36f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dpToPx(4f)
+            }
+        }
+        row.addView(labelTv)
+
+        val pillsHost = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        items.forEachIndexed { idx, (key, chipLabel) ->
+            val pill = TextView(context).apply {
+                text = chipLabel
+                gravity = Gravity.CENTER
+                setTextColor(COLOR_TEXT_SECONDARY)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (items.size >= 4) 9f else 9.5f)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                setPadding(dpToPx(3f), dpToPx(5f), dpToPx(3f), dpToPx(5f))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 7f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dpToPx(3f)
+                }
+                setOnClickListener { onSelect(key) }
+            }
+            targetMap[key] = pill
+            pillsHost.addView(pill)
+        }
+
+        row.addView(pillsHost)
+        return row
+    }
+
     private fun buildDevToggleRow(tweak: DevMultiWindowTweak): Pair<LinearLayout, TextView> {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1553,12 +1654,12 @@ class HudSidebarController(
 
         devStatusChipView?.let { chip ->
             when {
-                isDevModeOn && hasDirect -> {
+                hasDirect -> {
                     chip.text = "DIRECT"
                     chip.setTextColor(COLOR_EMERALD)
                     chip.background = roundedChipDrawable(Color.parseColor("#2410B981"), COLOR_EMERALD, 7f)
                 }
-                isDevModeOn && isShizukuOn -> {
+                isShizukuOn -> {
                     chip.text = "SHIZUKU"
                     chip.setTextColor(COLOR_EMERALD)
                     chip.background = roundedChipDrawable(Color.parseColor("#2410B981"), COLOR_EMERALD, 7f)
@@ -1573,6 +1674,42 @@ class HudSidebarController(
                     chip.setTextColor(COLOR_AMBER)
                     chip.background = roundedChipDrawable(Color.parseColor("#24F59E0B"), COLOR_AMBER, 7f)
                 }
+            }
+        }
+
+        // Sync live Animation Speed pills
+        val activeAnim = DeveloperTweaksHelper.getCurrentAnimationSpeed(context)
+        animSpeedButtons.forEach { (option, pill) ->
+            val selected = option == activeAnim
+            pill.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
+            pill.background = if (selected) {
+                roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 7f)
+            } else {
+                roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 7f)
+            }
+        }
+
+        // Sync live Refresh Rate Lock pills
+        val activeHzLock = DeveloperTweaksHelper.getCurrentRefreshRateLock(context)
+        refreshLockButtons.forEach { (option, pill) ->
+            val selected = option == activeHzLock
+            pill.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
+            pill.background = if (selected) {
+                roundedChipDrawable(COLOR_EMERALD, COLOR_EMERALD, 7f)
+            } else {
+                roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 7f)
+            }
+        }
+
+        // Sync live Private DNS pills
+        val activeDns = DeveloperTweaksHelper.getCurrentPrivateDnsPreset(context)
+        privateDnsButtons.forEach { (preset, pill) ->
+            val selected = preset == activeDns
+            pill.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
+            pill.background = if (selected) {
+                roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 7f)
+            } else {
+                roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 7f)
             }
         }
 
@@ -1596,6 +1733,138 @@ class HudSidebarController(
             devDisabledContainer?.visibility = View.VISIBLE
         }
         applyDevSectionExpandedUi()
+    }
+
+    private fun handleAnimationSpeedClick(option: AnimationSpeedOption) {
+        if (DeveloperTweaksHelper.hasWriteSecureSettings(context)) {
+            val result = DeveloperTweaksHelper.applyAnimationSpeed(context, option)
+            refreshDevMultiWindowUi()
+            if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                closePanel()
+                DeveloperTweaksHelper.openDeveloperOptions(context)
+            }
+            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (DeveloperTweaksHelper.isShizukuConnected()) {
+            try {
+                devTweaksExecutor.execute {
+                    val result = DeveloperTweaksHelper.applyAnimationSpeed(context, option)
+                    mainHandler.post {
+                        refreshDevMultiWindowUi()
+                        if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                            closePanel()
+                            DeveloperTweaksHelper.openDeveloperOptions(context)
+                        }
+                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (_: Exception) {
+                refreshDevMultiWindowUi()
+            }
+            return
+        }
+
+        closePanel()
+        DeveloperTweaksHelper.openDeveloperOptions(context)
+        Toast.makeText(
+            context,
+            "1-time Shizuku or ADB grant in Settings unlocks direct Animation Speed switching",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    private fun handleRefreshRateLockClick(option: RefreshRateLockOption) {
+        if (DeveloperTweaksHelper.hasWriteSystemSettings(context)) {
+            val result = DeveloperTweaksHelper.applyRefreshRateLock(context, option)
+            refreshDevMultiWindowUi()
+            if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                closePanel()
+                DeveloperTweaksHelper.openRefreshRateFallbackSettings(context)
+            }
+            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (DeveloperTweaksHelper.isShizukuConnected()) {
+            try {
+                devTweaksExecutor.execute {
+                    val result = DeveloperTweaksHelper.applyRefreshRateLock(context, option)
+                    mainHandler.post {
+                        refreshDevMultiWindowUi()
+                        if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                            closePanel()
+                            DeveloperTweaksHelper.openRefreshRateFallbackSettings(context)
+                        }
+                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (_: Exception) {
+                refreshDevMultiWindowUi()
+            }
+            return
+        }
+
+        closePanel()
+        DeveloperTweaksHelper.openRefreshRateFallbackSettings(context)
+        Toast.makeText(
+            context,
+            "Allow 'Modify system settings' or connect Shizuku for 1-tap Refresh Rate Lock",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    private fun handlePrivateDnsClick(preset: PrivateDnsPreset) {
+        val savedCustomDns = controlStateProvider().customPrivateDns
+        if (preset == PrivateDnsPreset.CUSTOM &&
+            DeveloperTweaksHelper.sanitizePrivateDnsHostname(savedCustomDns) == null
+        ) {
+            Toast.makeText(
+                context,
+                "Set Custom DNS in HyperShield Settings first",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+
+        if (DeveloperTweaksHelper.hasWriteSecureSettings(context)) {
+            val result = DeveloperTweaksHelper.applyPrivateDns(context, preset, savedCustomDns)
+            refreshDevMultiWindowUi()
+            if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                closePanel()
+                DeveloperTweaksHelper.openPrivateDnsSettings(context)
+            }
+            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (DeveloperTweaksHelper.isShizukuConnected()) {
+            try {
+                devTweaksExecutor.execute {
+                    val result = DeveloperTweaksHelper.applyPrivateDns(context, preset, savedCustomDns)
+                    mainHandler.post {
+                        refreshDevMultiWindowUi()
+                        if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                            closePanel()
+                            DeveloperTweaksHelper.openPrivateDnsSettings(context)
+                        }
+                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (_: Exception) {
+                refreshDevMultiWindowUi()
+            }
+            return
+        }
+
+        closePanel()
+        DeveloperTweaksHelper.openPrivateDnsSettings(context)
+        Toast.makeText(
+            context,
+            "1-time Shizuku or ADB grant in Settings unlocks direct 1-tap Private DNS switching",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     private fun handleDevTweakToggleClick(tweak: DevMultiWindowTweak) {

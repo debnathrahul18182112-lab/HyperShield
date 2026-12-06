@@ -139,6 +139,7 @@ class FloatingFpsService : Service() {
     private var smartChargeAlarmEnabled: Boolean = false
     private var smartChargeTargetPercent: Int = HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
     private var autoGamePackages: Set<String> = emptySet()
+    private var customPrivateDns: String = ""
 
     private var hasLoadedInitialState: Boolean = false
     private var activeSelectedGamePkg: String? = null
@@ -393,6 +394,7 @@ class FloatingFpsService : Service() {
         crosshairOpacity = crosshairOpacity,
         crosshairOffsetX = crosshairOffsetX,
         crosshairOffsetY = crosshairOffsetY,
+        customPrivateDns = customPrivateDns,
     )
 
     private val sidebarCallbacks = object : HudControlCallbacks {
@@ -879,6 +881,9 @@ class FloatingFpsService : Service() {
                 HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
             }
         }
+        if (intent.hasExtra(EXTRA_CUSTOM_PRIVATE_DNS)) {
+            customPrivateDns = intent.getStringExtra(EXTRA_CUSTOM_PRIVATE_DNS)?.trim().orEmpty()
+        }
         intent.getStringArrayListExtra(EXTRA_AUTO_GAME_PACKAGES)?.let { list ->
             autoGamePackages = list.toSet()
             if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
@@ -1010,6 +1015,7 @@ class FloatingFpsService : Service() {
         smartChargeAlarmEnabled = state.smartChargeAlarmEnabled
         smartChargeTargetPercent = state.smartChargeTargetPercent
         autoGamePackages = state.autoFpsGamePackages
+        customPrivateDns = state.customPrivateDns
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
             updateActiveSelectedGame(null)
         }
@@ -2776,6 +2782,7 @@ class FloatingFpsService : Service() {
         const val EXTRA_SMART_CHARGE_ENABLED = "extra_smart_charge_enabled"
         const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
+        const val EXTRA_CUSTOM_PRIVATE_DNS = "extra_custom_private_dns"
 
         private val COLOR_OVERLAY_BG = Color.parseColor("#EA060A12")
         private val COLOR_EMERALD = Color.parseColor("#10B981")
@@ -2844,6 +2851,7 @@ class FloatingFpsService : Service() {
                     EXTRA_AUTO_GAME_PACKAGES,
                     ArrayList(state.autoFpsGamePackages),
                 )
+                putExtra(EXTRA_CUSTOM_PRIVATE_DNS, state.customPrivateDns)
             }
             try {
                 if (_isServiceRunning.value) {

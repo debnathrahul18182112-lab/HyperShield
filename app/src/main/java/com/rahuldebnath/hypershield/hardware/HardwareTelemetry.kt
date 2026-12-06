@@ -55,6 +55,9 @@ data class BatteryTelemetry(
     val isHealthy: Boolean,
     val technology: String,
     val estimatedTimeLabel: String = "--",
+    val cycleCount: Int = -1,
+    val currentChargeMah: Int = -1,
+    val estimatedFullMah: Int = -1,
 )
 
 data class SecurityDiagnosticReport(
@@ -199,11 +202,34 @@ object HardwareTelemetry {
         val tech = intent?.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)
             ?.takeIf { it.isNotBlank() } ?: "Li-ion"
 
+        val cycleCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                intent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1) ?: -1
+            } catch (_: Exception) {
+                -1
+            }
+        } else {
+            -1
+        }
+
+        val chargeCounterUah = try {
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        val currentChargeMah = if (chargeCounterUah > 0) chargeCounterUah / 1000 else -1
+        val estimatedFullMah = if (currentChargeMah > 0 && percent >= 15) {
+            (currentChargeMah * 100) / percent
+        } else {
+            -1
+        }
+
         val estimatedTimeLabel = computeRealBatteryTimeEstimate(
             batteryManager = batteryManager,
             isCharging = isCharging,
             levelPercent = percent,
             currentMa = currentMa,
+            chargeCounterUah = chargeCounterUah,
             healthLabel = healthLabel,
         )
 
@@ -220,6 +246,9 @@ object HardwareTelemetry {
             isHealthy = isHealthy,
             technology = tech,
             estimatedTimeLabel = estimatedTimeLabel,
+            cycleCount = cycleCount,
+            currentChargeMah = currentChargeMah,
+            estimatedFullMah = estimatedFullMah,
         )
     }
 
@@ -228,6 +257,7 @@ object HardwareTelemetry {
         isCharging: Boolean,
         levelPercent: Int,
         currentMa: Float,
+        chargeCounterUah: Int,
         healthLabel: String,
     ): String {
         if (isCharging) {
@@ -248,11 +278,6 @@ object HardwareTelemetry {
             return "Charging"
         }
 
-        val chargeCounterUah = try {
-            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
-        } catch (_: Exception) {
-            0
-        }
         val absCurrentMa = abs(currentMa)
         if (chargeCounterUah > 0 && absCurrentMa >= 40f) {
             val remainingMah = chargeCounterUah / 1000f

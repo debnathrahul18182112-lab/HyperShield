@@ -33,6 +33,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,8 +65,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
 import com.rahuldebnath.hypershield.gameturbo.ShizukuFpsProvider
+import com.rahuldebnath.hypershield.hardware.AnimationSpeedOption
 import com.rahuldebnath.hypershield.hardware.DeveloperTweaksHelper
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
+import com.rahuldebnath.hypershield.hardware.PowerTweakApplyOutcome
+import com.rahuldebnath.hypershield.hardware.PrivateDnsPreset
+import com.rahuldebnath.hypershield.hardware.RefreshRateLockOption
 import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.UpdateDownloadState
@@ -84,6 +90,7 @@ import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 import com.rahuldebnath.hypershield.updater.UpdateInfo
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,6 +101,8 @@ fun SettingsScreen(
     updateInfo: UpdateInfo?,
     isCheckingUpdate: Boolean,
     updateStatusMessage: String?,
+    customPrivateDns: String = "",
+    onSaveCustomPrivateDns: (String) -> Unit = {},
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     modifier: Modifier = Modifier,
@@ -112,17 +121,43 @@ fun SettingsScreen(
     }
     var isGrantingDirect by remember { mutableStateOf(false) }
 
+    var activeAnimSpeed by remember {
+        mutableStateOf(DeveloperTweaksHelper.getCurrentAnimationSpeed(context))
+    }
+    var activeRefreshLock by remember {
+        mutableStateOf(DeveloperTweaksHelper.getCurrentRefreshRateLock(context))
+    }
+    var activePrivateDns by remember {
+        mutableStateOf(DeveloperTweaksHelper.getCurrentPrivateDnsPreset(context))
+    }
+    var activePrivateDnsHost by remember {
+        mutableStateOf(DeveloperTweaksHelper.getActivePrivateDnsHostname(context))
+    }
+    var customDnsInput by remember(customPrivateDns) {
+        mutableStateOf(customPrivateDns)
+    }
+    val maxSupportedHz = remember(deviceInfo.refreshRateHz) {
+        DeveloperTweaksHelper.getMaxSupportedRefreshRateHz(context).roundToInt()
+    }
+
+    fun refreshPowerTweaksState() {
+        hasWriteSecureSettings = DeveloperTweaksHelper.hasWriteSecureSettings(context)
+        isShizukuConnected = DeveloperTweaksHelper.isShizukuConnected()
+        activeAnimSpeed = DeveloperTweaksHelper.getCurrentAnimationSpeed(context)
+        activeRefreshLock = DeveloperTweaksHelper.getCurrentRefreshRateLock(context)
+        activePrivateDns = DeveloperTweaksHelper.getCurrentPrivateDnsPreset(context)
+        activePrivateDnsHost = DeveloperTweaksHelper.getActivePrivateDnsHostname(context)
+    }
+
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasWriteSecureSettings = DeveloperTweaksHelper.hasWriteSecureSettings(context)
-                isShizukuConnected = DeveloperTweaksHelper.isShizukuConnected()
+                refreshPowerTweaksState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         val unregisterShizuku = ShizukuFpsProvider.registerStatusListeners {
-            hasWriteSecureSettings = DeveloperTweaksHelper.hasWriteSecureSettings(context)
-            isShizukuConnected = DeveloperTweaksHelper.isShizukuConnected()
+            refreshPowerTweaksState()
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -302,7 +337,7 @@ fun SettingsScreen(
             }
         }
 
-        // Developer Tweaks Card — 1-Tap Unlock Permanent Direct Toggles (WRITE_SECURE_SETTINGS)
+        // Developer & Power Tweaks Card — Direct WRITE_SECURE_SETTINGS Unlock + Animation, Hz Lock & Private DNS
         item {
             val copyAdbCommand: () -> Unit = {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -333,13 +368,13 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = "Developer Tweaks",
+                            text = "Developer & Power Tweaks",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Toggle Force Resizable, Multi-Window & Freeform directly inside the HUD — survives reboots even with Shizuku OFF.",
+                            text = "1-tap Multi-Window, Animation Speed, Refresh Rate Lock & Private DNS — survives reboots even with Shizuku OFF.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
@@ -374,7 +409,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "WRITE_SECURE_SETTINGS active — 1-tap Multi-Window toggles work permanently inside the HUD.",
+                                text = "WRITE_SECURE_SETTINGS active — 1-tap Power & Multi-Window toggles work permanently inside Settings & HUD.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = HyperEmerald,
                                 fontWeight = FontWeight.Medium,
@@ -394,10 +429,10 @@ fun SettingsScreen(
                                         val granted = withContext(Dispatchers.IO) {
                                             DeveloperTweaksHelper.grantWriteSecureSettingsViaShizuku(context)
                                         }
-                                        hasWriteSecureSettings = granted
+                                        refreshPowerTweaksState()
                                         isGrantingDirect = false
                                         val msg = if (granted) {
-                                            "Direct Unlocked! Multi-Window HUD toggles now work permanently even with Shizuku OFF."
+                                            "Direct Unlocked! Power & Multi-Window toggles now work permanently even with Shizuku OFF."
                                         } else {
                                             "Shizuku grant failed — copy the 1-time ADB command below instead."
                                         }
@@ -510,6 +545,258 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 1. Animation Speed (0x | 0.5x | 1x)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Animation Speed",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = activeAnimSpeed?.label ?: "Custom",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AnimationSpeedOption.entries.forEach { option ->
+                        val selected = activeAnimSpeed == option
+                        PowerTweakSelectorPill(
+                            label = option.label,
+                            selected = selected,
+                            accentColor = HyperCyan,
+                            testTag = "settings_anim_speed_${option.name.lowercase()}",
+                            onClick = {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        DeveloperTweaksHelper.applyAnimationSpeed(context, option)
+                                    }
+                                    refreshPowerTweaksState()
+                                    if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                                        DeveloperTweaksHelper.openDeveloperOptions(context)
+                                    }
+                                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 2. Refresh Rate Lock (Auto | 90Hz | 120Hz)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Refresh Rate Lock",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Max Panel: ${maxSupportedHz}Hz",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = TextSecondary,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RefreshRateLockOption.entries.forEach { option ->
+                        val selected = activeRefreshLock == option
+                        PowerTweakSelectorPill(
+                            label = option.label,
+                            selected = selected,
+                            accentColor = HyperEmerald,
+                            testTag = "settings_refresh_lock_${option.name.lowercase()}",
+                            onClick = {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        DeveloperTweaksHelper.applyRefreshRateLock(context, option)
+                                    }
+                                    refreshPowerTweaksState()
+                                    if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                                        DeveloperTweaksHelper.openRefreshRateFallbackSettings(context)
+                                    }
+                                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 3. Private DNS (Auto | AdGuard | Cloudflare | Custom) + Custom DNS Input & Save
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Private DNS",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = activePrivateDnsHost ?: "Auto",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = HyperCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PrivateDnsPreset.entries.forEach { preset ->
+                        val selected = activePrivateDns == preset
+                        PowerTweakSelectorPill(
+                            label = preset.label,
+                            selected = selected,
+                            accentColor = HyperCyan,
+                            testTag = "settings_private_dns_${preset.name.lowercase()}",
+                            onClick = {
+                                val effectiveCustom = customPrivateDns.ifBlank { customDnsInput.trim() }
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        DeveloperTweaksHelper.applyPrivateDns(
+                                            context = context,
+                                            preset = preset,
+                                            savedCustomDns = effectiveCustom,
+                                        )
+                                    }
+                                    refreshPowerTweaksState()
+                                    if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
+                                        DeveloperTweaksHelper.openPrivateDnsSettings(context)
+                                    }
+                                    Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Custom DNS Hostname Input + Save button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = customDnsInput,
+                        onValueChange = { customDnsInput = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_custom_dns_input"),
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = "dns.quad9.net",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                ),
+                                color = TextSecondary.copy(alpha = 0.7f),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Custom DNS Hostname",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = TextPrimary,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = HyperCyan,
+                            unfocusedBorderColor = ObsidianBorder,
+                            focusedLabelColor = HyperCyan,
+                            unfocusedLabelColor = TextSecondary,
+                            cursorColor = HyperCyan,
+                            focusedContainerColor = ObsidianInnerRow,
+                            unfocusedContainerColor = ObsidianInnerRow,
+                        ),
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val trimmed = customDnsInput.trim()
+                                if (trimmed.isEmpty()) {
+                                    onSaveCustomPrivateDns("")
+                                    Toast.makeText(
+                                        context,
+                                        "Cleared saved Custom DNS",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    val sanitized = DeveloperTweaksHelper.sanitizePrivateDnsHostname(trimmed)
+                                    if (sanitized == null) {
+                                        Toast.makeText(
+                                            context,
+                                            "Enter a valid hostname without https:// (e.g. dns.quad9.net)",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } else {
+                                        customDnsInput = sanitized
+                                        onSaveCustomPrivateDns(sanitized)
+                                        Toast.makeText(
+                                            context,
+                                            "Saved Custom DNS: $sanitized",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            }
+                            .testTag("settings_save_custom_dns_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = HyperCyan,
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Save",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFF001B20),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -593,6 +880,43 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 SettingsInfoRow("Platform", deviceInfo.androidVersion)
             }
+        }
+    }
+}
+
+@Composable
+private fun PowerTweakSelectorPill(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accentColor else ObsidianInnerRow,
+        border = BorderStroke(1.dp, if (selected) accentColor else ObsidianBorder),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                ),
+                color = if (selected) Color(0xFF001B20) else TextSecondary,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

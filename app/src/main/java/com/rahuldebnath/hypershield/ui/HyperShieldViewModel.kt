@@ -30,7 +30,10 @@ import com.rahuldebnath.hypershield.updater.UpdateCheckResult
 import com.rahuldebnath.hypershield.updater.UpdateChecker
 import com.rahuldebnath.hypershield.updater.UpdateInfo
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -55,6 +58,38 @@ data class PermissionSnapshot(
     val isDndActive: Boolean = false,
     val isBatteryUnrestricted: Boolean = false,
 )
+
+data class BatteryCurvePoint(
+    val timestampMs: Long,
+    val powerWatts: Float,
+    val tempC: Float,
+    val isCharging: Boolean,
+)
+
+data class ChargerSpeedTestSummary(
+    val peakWatts: Float,
+    val avgWatts: Float,
+    val peakCurrentMa: Float,
+    val peakTempC: Float,
+    val durationSec: Int,
+    val sampleCount: Int,
+    val wasCharging: Boolean,
+)
+
+data class ChargerSpeedTestState(
+    val isRunning: Boolean = false,
+    val remainingSec: Int = CHARGER_TEST_DURATION_SEC,
+    val livePeakWatts: Float = 0f,
+    val liveAvgWatts: Float = 0f,
+    val livePeakCurrentMa: Float = 0f,
+    val livePeakTempC: Float = 0f,
+    val lastSummary: ChargerSpeedTestSummary? = null,
+) {
+    companion object {
+        const val CHARGER_TEST_DURATION_SEC = 30
+        const val MAX_CURVE_POINTS = 40
+    }
+}
 
 class HyperShieldViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -85,6 +120,26 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _batteryTelemetry = MutableStateFlow(HardwareTelemetry.getBatteryTelemetry(appContext))
     val batteryTelemetry: StateFlow<BatteryTelemetry> = _batteryTelemetry.asStateFlow()
+
+    private val _batteryCurvePoints = MutableStateFlow(
+        listOf(
+            _batteryTelemetry.value.let { b ->
+                BatteryCurvePoint(
+                    timestampMs = System.currentTimeMillis(),
+                    powerWatts = b.livePowerWatts.coerceAtLeast(0f),
+                    tempC = b.temperatureC,
+                    isCharging = b.isCharging,
+                )
+            },
+        ),
+    )
+    val batteryCurvePoints: StateFlow<List<BatteryCurvePoint>> = _batteryCurvePoints.asStateFlow()
+
+    private val _chargerSpeedTestState = MutableStateFlow(ChargerSpeedTestState())
+    val chargerSpeedTestState: StateFlow<ChargerSpeedTestState> = _chargerSpeedTestState.asStateFlow()
+
+    private var chargerTestJob: Job? = null
+    private var lastCurveSampleMs: Long = System.currentTimeMillis()
 
     private val _isPowerSaveMode = MutableStateFlow(HardwareTelemetry.isPowerSaveMode(appContext))
     val isPowerSaveMode: StateFlow<Boolean> = _isPowerSaveMode.asStateFlow()
@@ -200,6 +255,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshLiveHardware() {
         val battery = HardwareTelemetry.getBatteryTelemetry(appContext)
         _batteryTelemetry.value = battery
+        recordBatteryCurvePointIfDue(battery)
         _isPowerSaveMode.value = HardwareTelemetry.isPowerSaveMode(appContext)
         _ramTelemetry.value = HardwareTelemetry.getRamTelemetry(appContext)
         _storageTelemetry.value = HardwareTelemetry.getStorageTelemetry()
@@ -211,6 +267,126 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
             battery = battery,
             enabled = currentSettings.smartChargeAlarmEnabled,
             targetPercent = currentSettings.smartChargeTargetPercent,
+        )
+    }
+
+    private fun recordBatteryCurvePointIfDue(battery: BatteryTelemetry) {
+        val now = System.currentTimeMillis()
+        if (now - lastCurveSampleMs < 1_800L && _batteryCurvePoints.value.isNotEmpty()) return
+        lastCurveSampleMs = now
+        val nextPoint = BatteryCurvePoint(
+            timestampMs = now,
+            powerWatts = battery.livePowerWatts.coerceAtLeast(0f),
+            tempC = battery.temperatureC,
+            isCharging = battery.isCharging,
+        )
+        val current = _batteryCurvePoints.value
+        val updated = if (current.size >= ChargerSpeedTestState.MAX_CURVE_POINTS) {
+            current.drop(current.size - ChargerSpeedTestState.MAX_CURVE_POINTS + 1) + nextPoint
+        } else {
+            current + nextPoint
+        }
+        _batteryCurvePoints.value = updated
+    }
+
+    fun startChargerSpeedTest() {
+        if (_chargerSpeedTestState.value.isRunning) return
+        chargerTestJob?.cancel()
+        val previousSummary = _chargerSpeedTestState.value.lastSummary
+        chargerTestJob = viewModelScope.launch {
+            val totalSec = ChargerSpeedTestState.CHARGER_TEST_DURATION_SEC
+            var peakWatts = 0f
+            var sumWatts = 0.0
+            var peakCurrentMa = 0f
+            var peakTempC = 0f
+            var sampleCount = 0
+            var sawCharging = false
+
+            _chargerSpeedTestState.value = ChargerSpeedTestState(
+                isRunning = true,
+                remainingSec = totalSec,
+                lastSummary = previousSummary,
+            )
+
+            for (elapsed in 0 until totalSec) {
+                val sample = HardwareTelemetry.getBatteryTelemetry(appContext)
+                _batteryTelemetry.value = sample
+                recordBatteryCurvePointIfDue(sample)
+
+                val watts = sample.livePowerWatts.coerceAtLeast(0f)
+                val absCurrent = abs(sample.currentMa)
+                if (sample.isCharging) sawCharging = true
+
+                sampleCount++
+                sumWatts += watts.toDouble()
+                peakWatts = max(peakWatts, watts)
+                peakCurrentMa = max(peakCurrentMa, absCurrent)
+                peakTempC = max(peakTempC, sample.temperatureC)
+
+                val avgWatts = (sumWatts / sampleCount.toDouble()).toFloat()
+                val remaining = (totalSec - elapsed).coerceAtLeast(1)
+
+                _chargerSpeedTestState.value = ChargerSpeedTestState(
+                    isRunning = true,
+                    remainingSec = remaining,
+                    livePeakWatts = peakWatts,
+                    liveAvgWatts = avgWatts,
+                    livePeakCurrentMa = peakCurrentMa,
+                    livePeakTempC = peakTempC,
+                    lastSummary = previousSummary,
+                )
+
+                delay(1_000L)
+            }
+
+            val finalAvg = if (sampleCount > 0) (sumWatts / sampleCount.toDouble()).toFloat() else 0f
+            val summary = ChargerSpeedTestSummary(
+                peakWatts = peakWatts,
+                avgWatts = finalAvg,
+                peakCurrentMa = peakCurrentMa,
+                peakTempC = peakTempC,
+                durationSec = totalSec,
+                sampleCount = sampleCount,
+                wasCharging = sawCharging,
+            )
+            _chargerSpeedTestState.value = ChargerSpeedTestState(
+                isRunning = false,
+                remainingSec = totalSec,
+                livePeakWatts = peakWatts,
+                liveAvgWatts = finalAvg,
+                livePeakCurrentMa = peakCurrentMa,
+                livePeakTempC = peakTempC,
+                lastSummary = summary,
+            )
+        }
+    }
+
+    fun stopChargerSpeedTest() {
+        val current = _chargerSpeedTestState.value
+        if (!current.isRunning) return
+        chargerTestJob?.cancel()
+        chargerTestJob = null
+
+        val elapsedSec = (ChargerSpeedTestState.CHARGER_TEST_DURATION_SEC - current.remainingSec + 1)
+            .coerceIn(1, ChargerSpeedTestState.CHARGER_TEST_DURATION_SEC)
+        val summary = if (current.livePeakTempC > 0f || current.livePeakWatts > 0f) {
+            ChargerSpeedTestSummary(
+                peakWatts = current.livePeakWatts,
+                avgWatts = current.liveAvgWatts,
+                peakCurrentMa = current.livePeakCurrentMa,
+                peakTempC = current.livePeakTempC,
+                durationSec = elapsedSec,
+                sampleCount = elapsedSec,
+                wasCharging = _batteryTelemetry.value.isCharging,
+            )
+        } else {
+            current.lastSummary
+        }
+
+        _chargerSpeedTestState.value = current.copy(
+            isRunning = false,
+            remainingSec = ChargerSpeedTestState.CHARGER_TEST_DURATION_SEC,
+            lastSummary = summary,
         )
     }
 
@@ -569,6 +745,17 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     fun clearGameSessions() {
         viewModelScope.launch {
             preferences.clearGameSessions()
+        }
+    }
+
+    fun setCustomPrivateDns(hostname: String) {
+        val normalized = hostname.trim()
+        viewModelScope.launch {
+            preferences.setCustomPrivateDns(normalized)
+            val updated = settings.value.copy(customPrivateDns = normalized)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
         }
     }
 

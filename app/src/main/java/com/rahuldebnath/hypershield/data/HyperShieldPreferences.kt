@@ -97,6 +97,7 @@ data class HyperShieldSettingsState(
     val lastSecurityScore: Int = -1,
     val lastScanTimestamp: Long = 0L,
     val gameSessions: List<GameSessionRecord> = emptyList(),
+    val customPrivateDns: String = "",
 ) {
     val hasAnyOverlayEnabled: Boolean
         get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly || crosshairEnabled
@@ -198,6 +199,7 @@ class HyperShieldPreferences(private val context: Context) {
         val LAST_SECURITY_SCORE = intPreferencesKey("last_security_score")
         val LAST_SCAN_TIMESTAMP = longPreferencesKey("last_scan_timestamp")
         val GAME_SESSIONS_JSON = stringPreferencesKey("game_sessions_json")
+        val CUSTOM_PRIVATE_DNS = stringPreferencesKey("custom_private_dns")
     }
 
     val settingsFlow: Flow<HyperShieldSettingsState> = context.hyperShieldDataStore.data.map { prefs ->
@@ -320,6 +322,7 @@ class HyperShieldPreferences(private val context: Context) {
             lastSecurityScore = prefs[Keys.LAST_SECURITY_SCORE] ?: -1,
             lastScanTimestamp = prefs[Keys.LAST_SCAN_TIMESTAMP] ?: 0L,
             gameSessions = parseGameSessionsJson(prefs[Keys.GAME_SESSIONS_JSON]),
+            customPrivateDns = prefs[Keys.CUSTOM_PRIVATE_DNS]?.trim().orEmpty(),
         )
     }
 
@@ -569,6 +572,12 @@ class HyperShieldPreferences(private val context: Context) {
     suspend fun clearGameSessions() {
         context.hyperShieldDataStore.edit { prefs ->
             prefs[Keys.GAME_SESSIONS_JSON] = "[]"
+        }
+    }
+
+    suspend fun setCustomPrivateDns(hostname: String) {
+        context.hyperShieldDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_PRIVATE_DNS] = hostname.trim()
         }
     }
 
