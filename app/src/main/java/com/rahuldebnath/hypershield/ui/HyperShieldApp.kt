@@ -73,6 +73,8 @@ import com.example.R
 import com.rahuldebnath.hypershield.hardware.RiskLevel
 import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
+import com.rahuldebnath.hypershield.remote.DynamicLabsScreen
+import com.rahuldebnath.hypershield.remote.MaintenanceGate
 import com.rahuldebnath.hypershield.ui.components.HyperPrimaryGradient
 import com.rahuldebnath.hypershield.ui.screens.BatteryScreen
 import com.rahuldebnath.hypershield.ui.screens.CleanerScreen
@@ -100,6 +102,7 @@ const val ROUTE_BATTERY = "battery"
 const val ROUTE_TOOLS = "tools"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_FPS_TURBO = "fps_turbo"
+const val ROUTE_DYNAMIC_LABS = "dynamic_labs"
 
 private data class BottomNavTab(
     val route: String,
@@ -199,28 +202,29 @@ fun HyperShieldApp(
         }
     }
 
-    if (showUpdateDialog && updateInfo != null) {
-        UpdateAvailableDialog(
-            updateInfo = updateInfo!!,
-            downloadState = updateDownloadState,
-            onDismiss = { viewModel.dismissUpdateDialog() },
-            onDownloadAndInstallClick = { viewModel.startUpdateDownloadAndInstall() },
-            onRetryInstallClick = { viewModel.retryInstallDownloadedApk() },
-            onOpenOnGithubClick = {
-                viewModel.dismissUpdateDialog()
-                SystemSettingsNavigator.openUrl(context, updateInfo!!.githubPageUrl)
-            },
-        )
-    }
+    MaintenanceGate {
+        if (showUpdateDialog && updateInfo != null) {
+            UpdateAvailableDialog(
+                updateInfo = updateInfo!!,
+                downloadState = updateDownloadState,
+                onDismiss = { viewModel.dismissUpdateDialog() },
+                onDownloadAndInstallClick = { viewModel.startUpdateDownloadAndInstall() },
+                onRetryInstallClick = { viewModel.retryInstallDownloadedApk() },
+                onOpenOnGithubClick = {
+                    viewModel.dismissUpdateDialog()
+                    SystemSettingsNavigator.openUrl(context, updateInfo!!.githubPageUrl)
+                },
+            )
+        }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianBg),
-        containerColor = ObsidianBg,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            if (currentRoute != ROUTE_FPS_TURBO) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBg),
+            containerColor = ObsidianBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                if (currentRoute != ROUTE_FPS_TURBO && currentRoute != ROUTE_DYNAMIC_LABS) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -332,7 +336,10 @@ fun HyperShieldApp(
             }
         },
         bottomBar = {
-            if (currentRoute != ROUTE_SETTINGS && currentRoute != ROUTE_FPS_TURBO) {
+            if (currentRoute != ROUTE_SETTINGS &&
+                currentRoute != ROUTE_FPS_TURBO &&
+                currentRoute != ROUTE_DYNAMIC_LABS
+            ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
                     NavigationBar(
@@ -519,8 +526,24 @@ fun HyperShieldApp(
                     onSaveCustomPrivateDns = { viewModel.setCustomPrivateDns(it) },
                     onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
                     onOpenUpdateDialog = { viewModel.openUpdateDialogIfAvailable() },
+                    onOpenLabs = {
+                        navController.navigate(ROUTE_DYNAMIC_LABS) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+
+            composable(ROUTE_DYNAMIC_LABS) {
+                DynamicLabsScreen(
+                    onBack = {
+                        if (!navController.popBackStack()) {
+                            navigateToTopTab(ROUTE_HOME)
+                        }
+                    },
                 )
             }
         }
+    }
     }
 }

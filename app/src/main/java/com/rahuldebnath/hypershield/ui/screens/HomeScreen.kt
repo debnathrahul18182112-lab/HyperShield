@@ -51,16 +51,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.FindingSeverity
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.SecurityDiagnosticReport
+import com.rahuldebnath.hypershield.remote.EclipseRemoteManager
+import com.rahuldebnath.hypershield.remote.RemoteBannerCard
 import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
 import com.rahuldebnath.hypershield.ui.components.ObsidianCard
 import com.rahuldebnath.hypershield.ui.components.ObsidianInnerSurface
@@ -202,6 +206,13 @@ fun HomeScreen(
         ),
     )
 
+    val context = LocalContext.current
+    val remoteConfig by EclipseRemoteManager.config.collectAsStateWithLifecycle()
+    val dismissedBannerKey by EclipseRemoteManager.dismissedBannerKey.collectAsStateWithLifecycle()
+    val activeBanner = remoteConfig.banner?.takeIf {
+        it.isRenderable && (!it.dismissible || it.dismissalKey != dismissedBannerKey)
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -209,6 +220,17 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (activeBanner != null) {
+            item(key = "remote_banner_${activeBanner.dismissalKey}") {
+                RemoteBannerCard(
+                    banner = activeBanner,
+                    onDismiss = {
+                        EclipseRemoteManager.dismissBanner(context, activeBanner.dismissalKey)
+                    },
+                )
+            }
+        }
+
         // Hero Security Score Ring Card (matching reference design)
         item {
             ObsidianCard(

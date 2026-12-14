@@ -24,10 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +64,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.rahuldebnath.hypershield.gameturbo.ShizukuFpsProvider
@@ -73,6 +76,7 @@ import com.rahuldebnath.hypershield.hardware.PrivateDnsPreset
 import com.rahuldebnath.hypershield.hardware.RefreshRateLockOption
 import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
+import com.rahuldebnath.hypershield.remote.EclipseRemoteManager
 import com.rahuldebnath.hypershield.ui.UpdateDownloadState
 import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
 import com.rahuldebnath.hypershield.ui.components.ObsidianCard
@@ -105,11 +109,14 @@ fun SettingsScreen(
     onSaveCustomPrivateDns: (String) -> Unit = {},
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
+    onOpenLabs: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val remoteConfig by EclipseRemoteManager.config.collectAsStateWithLifecycle()
+    val enabledLabModules = remoteConfig.enabledDynamicModules
     val repoUrl = "https://github.com/debnathrahul18182112-lab/HyperShield"
     val developerGithubUrl = "https://github.com/debnathrahul18182112-lab"
 
@@ -265,6 +272,87 @@ fun SettingsScreen(
                             color = Color(0xFF001B20),
                             fontWeight = FontWeight.Bold,
                         )
+                    }
+                }
+            }
+        }
+
+        // Eclipse Core Dynamic Labs Card (visible when at least one module is enabled)
+        if (enabledLabModules.isNotEmpty()) {
+            item(key = "eclipse_labs_entry") {
+                ObsidianCard(
+                    borderColor = HyperEmerald.copy(alpha = 0.45f),
+                    contentPadding = 18.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "Labs",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Explore live interactive tools and experimental modules.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(
+                            text = "${enabledLabModules.size} Active",
+                            accentColor = HyperEmerald,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenLabs)
+                            .testTag("settings_open_labs_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = HyperEmerald.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, HyperEmerald.copy(alpha = 0.55f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Science,
+                                contentDescription = "Open Labs",
+                                tint = HyperEmerald,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Open Labs",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = HyperEmerald,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = HyperEmerald,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
