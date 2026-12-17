@@ -1,6 +1,6 @@
 {
-  "latestVersion": "2.0.2",
-  "latestVersionCode": 27,
-  "releaseNotes": "HyperShield v2.0.2: Midnight-Navy Liquid Glass UI redesign with drill-down hubs, Floating HUD Glass Morphing, and Glowing Live Charging Capsule",
-  "downloadUrl": "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v2.0.2.apk"
+  "latestVersion": "2.0.3",
+  "latestVersionCode": 28,
+  "releaseNotes": "HyperShield v2.0.3: Crash-proof Live Charging Capsule, non-clipping status text, vibrant Green Charging Glow wave animation, and resizable capsule controls",
+  "downloadUrl": "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v2.0.3.apk"
 }

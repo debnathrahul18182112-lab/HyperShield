@@ -38,39 +38,48 @@ object SmartChargingMonitor {
         targetPercent: Int,
         liveChargingCapsuleEnabled: Boolean = true,
         chargingGlowMode: ChargingGlowMode = ChargingGlowMode.BURST,
+        capsuleWidthDp: Int = com.rahuldebnath.hypershield.data.HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_WIDTH_DP,
+        capsuleHeightDp: Int = com.rahuldebnath.hypershield.data.HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_HEIGHT_DP,
+        capsuleTopOffsetDp: Int = com.rahuldebnath.hypershield.data.HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_TOP_OFFSET_DP,
     ) {
-        LiveChargingCapsuleManager.onBatteryUpdate(
-            context = context,
-            battery = battery,
-            enabled = liveChargingCapsuleEnabled,
-        )
-        ChargingGlowOverlay.onBatteryUpdate(
-            context = context,
-            battery = battery,
-            capsuleEnabled = liveChargingCapsuleEnabled,
-            mode = chargingGlowMode,
-        )
+        runCatching {
+            val appContext = context.applicationContext ?: context
+            LiveChargingCapsuleManager.onBatteryUpdate(
+                context = appContext,
+                battery = battery,
+                enabled = liveChargingCapsuleEnabled,
+            )
+            ChargingGlowOverlay.onBatteryUpdate(
+                context = appContext,
+                battery = battery,
+                capsuleEnabled = liveChargingCapsuleEnabled,
+                mode = chargingGlowMode,
+                widthDp = capsuleWidthDp,
+                heightDp = capsuleHeightDp,
+                topOffsetDp = capsuleTopOffsetDp,
+            )
 
-        if (!enabled || !battery.isCharging) {
-            // Reset cleanly when unplugged or alarm disabled so the next charge cycle alerts once
-            notifiedForCurrentCycle = false
-            lastNotifiedTargetPercent = -1
-            return
+            if (!enabled || !battery.isCharging) {
+                // Reset cleanly when unplugged or alarm disabled so the next charge cycle alerts once
+                notifiedForCurrentCycle = false
+                lastNotifiedTargetPercent = -1
+                return
+            }
+
+            // If user raised the target above the current level during the same session, re-arm it
+            if (battery.levelPercent < targetPercent) {
+                notifiedForCurrentCycle = false
+                return
+            }
+
+            if (notifiedForCurrentCycle && lastNotifiedTargetPercent == targetPercent) {
+                return
+            }
+
+            notifiedForCurrentCycle = true
+            lastNotifiedTargetPercent = targetPercent
+            fireTargetReachedNotification(appContext, battery.levelPercent, targetPercent)
         }
-
-        // If user raised the target above the current level during the same session, re-arm it
-        if (battery.levelPercent < targetPercent) {
-            notifiedForCurrentCycle = false
-            return
-        }
-
-        if (notifiedForCurrentCycle && lastNotifiedTargetPercent == targetPercent) {
-            return
-        }
-
-        notifiedForCurrentCycle = true
-        lastNotifiedTargetPercent = targetPercent
-        fireTargetReachedNotification(context.applicationContext, battery.levelPercent, targetPercent)
     }
 
     fun resetCycle() {

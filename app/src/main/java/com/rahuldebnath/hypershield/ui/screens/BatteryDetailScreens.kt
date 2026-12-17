@@ -31,14 +31,20 @@ import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,12 +71,11 @@ import com.rahuldebnath.hypershield.ui.BatteryCurvePoint
 import com.rahuldebnath.hypershield.ui.ChargerSpeedTestState
 import com.rahuldebnath.hypershield.ui.components.GlassDetailTopBar
 import com.rahuldebnath.hypershield.ui.components.GlassSegmentedBar
-import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
 import com.rahuldebnath.hypershield.ui.components.LiquidGlassCard
 import com.rahuldebnath.hypershield.ui.components.ObsidianInnerSurface
 import com.rahuldebnath.hypershield.ui.components.StatusPill
 import com.rahuldebnath.hypershield.ui.theme.HyperAmber
-import com.rahuldebnath.hypershield.ui.theme.HyperBlue
+import com.rahuldebnath.hypershield.ui.theme.HyperChargingGreen
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
@@ -405,10 +410,17 @@ fun LiveChargingCapsuleDetailScreen(
     battery: BatteryTelemetry,
     enabled: Boolean,
     chargingGlowMode: ChargingGlowMode,
+    capsuleWidthDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_WIDTH_DP,
+    capsuleHeightDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_HEIGHT_DP,
+    capsuleTopOffsetDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_TOP_OFFSET_DP,
     hasPostNotifications: Boolean,
     needsPromotedPermission: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectChargingGlowMode: (ChargingGlowMode) -> Unit,
+    onPreviewCapsuleAppearance: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onChangeCapsuleWidthDp: (Int) -> Unit = {},
+    onChangeCapsuleHeightDp: (Int) -> Unit = {},
+    onChangeCapsuleTopOffsetDp: (Int) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onOpenPromotedSettings: () -> Unit,
     onPreviewClick: () -> Unit,
@@ -425,6 +437,10 @@ fun LiveChargingCapsuleDetailScreen(
     }
     val tempText = "${"%.1f".format(Locale.US, battery.temperatureC)}°C"
 
+    var sliderWidthDp by remember(capsuleWidthDp) { mutableFloatStateOf(capsuleWidthDp.toFloat()) }
+    var sliderHeightDp by remember(capsuleHeightDp) { mutableFloatStateOf(capsuleHeightDp.toFloat()) }
+    var sliderTopOffsetDp by remember(capsuleTopOffsetDp) { mutableFloatStateOf(capsuleTopOffsetDp.toFloat()) }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 116.dp),
@@ -433,7 +449,7 @@ fun LiveChargingCapsuleDetailScreen(
         item {
             GlassDetailTopBar(
                 title = "Live Charging Capsule",
-                subtitle = "Native status bar telemetry & top glow aura",
+                subtitle = "Native status bar telemetry & top charging glow",
                 onBack = onBack,
             )
         }
@@ -441,7 +457,7 @@ fun LiveChargingCapsuleDetailScreen(
         item {
             LiquidGlassCard(
                 modifier = Modifier.testTag("live_charging_capsule_card"),
-                accentGlowColor = if (enabled && battery.isCharging) HyperCyan else null,
+                accentGlowColor = if (enabled && battery.isCharging) HyperChargingGreen else null,
                 contentPadding = 18.dp,
             ) {
                 Row(
@@ -472,7 +488,7 @@ fun LiveChargingCapsuleDetailScreen(
                         modifier = Modifier.testTag("live_charging_capsule_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = HyperCyan,
+                            checkedTrackColor = HyperChargingGreen,
                             uncheckedThumbColor = TextSecondary,
                             uncheckedTrackColor = ObsidianInnerRow,
                             uncheckedBorderColor = ObsidianBorder,
@@ -524,8 +540,8 @@ fun LiveChargingCapsuleDetailScreen(
                                 .clickable(onClick = onOpenPromotedSettings)
                                 .testTag("live_capsule_promoted_permission_hint"),
                             shape = RoundedCornerShape(14.dp),
-                            color = HyperCyan.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.45f)),
+                            color = HyperChargingGreen.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, HyperChargingGreen.copy(alpha = 0.45f)),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -535,13 +551,13 @@ fun LiveChargingCapsuleDetailScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.NotificationsActive,
                                     contentDescription = "Promoted Live Updates Settings",
-                                    tint = HyperCyan,
+                                    tint = HyperChargingGreen,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = "Allow Live Updates in Android Settings to show the status bar capsule",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = HyperCyan,
+                                    color = HyperChargingGreen,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -555,17 +571,17 @@ fun LiveChargingCapsuleDetailScreen(
                         ) {
                             ObsidianInnerSurface(
                                 modifier = Modifier.weight(1f),
-                                borderColor = HyperEmerald.copy(alpha = 0.35f),
+                                borderColor = HyperChargingGreen.copy(alpha = 0.42f),
                                 contentPaddingHorizontal = 12.dp,
                                 contentPaddingVertical = 12.dp,
                             ) {
                                 Text(
-                                    text = "⚡ $wattageText • ${battery.levelPercent}% • $tempText",
+                                    text = "$wattageText • ${battery.levelPercent}% • $tempText",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.SemiBold,
                                     ),
-                                    color = HyperEmerald,
+                                    color = HyperChargingGreen,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -578,8 +594,8 @@ fun LiveChargingCapsuleDetailScreen(
                                     .clickable(onClick = onPreviewClick)
                                     .testTag("preview_live_capsule_button"),
                                 shape = RoundedCornerShape(16.dp),
-                                color = HyperCyan.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.48f)),
+                                color = HyperChargingGreen.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, HyperChargingGreen.copy(alpha = 0.48f)),
                             ) {
                                 Box(
                                     modifier = Modifier.padding(horizontal = 14.dp),
@@ -588,7 +604,7 @@ fun LiveChargingCapsuleDetailScreen(
                                     Text(
                                         text = "Preview Capsule",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = HyperCyan,
+                                        color = HyperChargingGreen,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
@@ -615,11 +631,11 @@ fun LiveChargingCapsuleDetailScreen(
             }
         }
 
-        // Charging Glow Effect Card
+        // Charging Glow Effect & Size Controls Card
         item {
             LiquidGlassCard(
                 modifier = Modifier.testTag("charging_glow_effect_card"),
-                accentGlowColor = if (chargingGlowMode != ChargingGlowMode.OFF) HyperCyan else null,
+                accentGlowColor = if (chargingGlowMode != ChargingGlowMode.OFF) HyperChargingGreen else null,
                 contentPadding = 18.dp,
             ) {
                 Row(
@@ -638,7 +654,7 @@ fun LiveChargingCapsuleDetailScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Touch-through glowing aura radiating beneath the top status capsule when plugged in.",
+                            text = "Touch-through animated green wave aura & mini capsule positioned over the top status bar when plugged in.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
@@ -646,7 +662,7 @@ fun LiveChargingCapsuleDetailScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     StatusPill(
                         text = chargingGlowMode.label,
-                        accentColor = if (chargingGlowMode == ChargingGlowMode.OFF) TextSecondary else HyperCyan,
+                        accentColor = if (chargingGlowMode == ChargingGlowMode.OFF) TextSecondary else HyperChargingGreen,
                     )
                 }
 
@@ -667,44 +683,179 @@ fun LiveChargingCapsuleDetailScreen(
                         }
                         onSelectChargingGlowMode(selectedMode)
                     },
+                    accentColor = HyperChargingGreen,
                     modifier = Modifier.testTag("charging_glow_mode_selector"),
                 )
 
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = ObsidianBorder)
                 Spacer(modifier = Modifier.height(14.dp))
 
-                HyperGradientButton(
-                    onClick = {
-                        if (!Settings.canDrawOverlays(context)) {
-                            Toast.makeText(
-                                context,
-                                "Allow 'Display over other apps' to preview the Charging Glow",
-                                Toast.LENGTH_LONG,
-                            ).show()
-                            SystemSettingsNavigator.openOverlayPermissionSettings(context)
-                        } else {
-                            onTestGlowClick()
-                        }
+                Text(
+                    text = "Capsule Size & Position",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                CapsuleGreenSlider(
+                    label = "Capsule Width",
+                    valueLabel = "${sliderWidthDp.roundToInt()} dp",
+                    value = sliderWidthDp,
+                    onValueChange = { nextW ->
+                        sliderWidthDp = nextW
+                        onPreviewCapsuleAppearance(
+                            nextW.roundToInt(),
+                            sliderHeightDp.roundToInt(),
+                            sliderTopOffsetDp.roundToInt(),
+                        )
                     },
+                    onValueChangeFinished = {
+                        onChangeCapsuleWidthDp(sliderWidthDp.roundToInt())
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP.toFloat()..
+                        HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP.toFloat(),
+                    testTag = "charging_capsule_width_slider",
+                )
+
+                CapsuleGreenSlider(
+                    label = "Capsule Height",
+                    valueLabel = "${sliderHeightDp.roundToInt()} dp",
+                    value = sliderHeightDp,
+                    onValueChange = { nextH ->
+                        sliderHeightDp = nextH
+                        onPreviewCapsuleAppearance(
+                            sliderWidthDp.roundToInt(),
+                            nextH.roundToInt(),
+                            sliderTopOffsetDp.roundToInt(),
+                        )
+                    },
+                    onValueChangeFinished = {
+                        onChangeCapsuleHeightDp(sliderHeightDp.roundToInt())
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP.toFloat()..
+                        HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP.toFloat(),
+                    testTag = "charging_capsule_height_slider",
+                )
+
+                CapsuleGreenSlider(
+                    label = "Top Offset",
+                    valueLabel = "${sliderTopOffsetDp.roundToInt()} dp",
+                    value = sliderTopOffsetDp,
+                    onValueChange = { nextTop ->
+                        sliderTopOffsetDp = nextTop
+                        onPreviewCapsuleAppearance(
+                            sliderWidthDp.roundToInt(),
+                            sliderHeightDp.roundToInt(),
+                            nextTop.roundToInt(),
+                        )
+                    },
+                    onValueChangeFinished = {
+                        onChangeCapsuleTopOffsetDp(sliderTopOffsetDp.roundToInt())
+                    },
+                    valueRange = HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP.toFloat()..
+                        HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP.toFloat(),
+                    testTag = "charging_capsule_top_offset_slider",
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(HyperChargingGreen, HyperEmerald),
+                            ),
+                        )
+                        .clickable {
+                            if (!Settings.canDrawOverlays(context)) {
+                                Toast.makeText(
+                                    context,
+                                    "Allow 'Display over other apps' to preview the Charging Glow",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                SystemSettingsNavigator.openOverlayPermissionSettings(context)
+                            } else {
+                                onTestGlowClick()
+                            }
+                        }
                         .testTag("test_charging_glow_button"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, Color(0x4DFFFFFF)),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "Test Glow",
-                        tint = TextOnAccent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Test Glow",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextOnAccent,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Test Glow",
+                            tint = TextOnAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Test Glow",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextOnAccent,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CapsuleGreenSlider(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    testTag: String,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = HyperChargingGreen,
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            modifier = Modifier.testTag(testTag),
+            colors = SliderDefaults.colors(
+                thumbColor = HyperChargingGreen,
+                activeTrackColor = HyperChargingGreen,
+                inactiveTrackColor = ObsidianBorder,
+            ),
+        )
     }
 }
 

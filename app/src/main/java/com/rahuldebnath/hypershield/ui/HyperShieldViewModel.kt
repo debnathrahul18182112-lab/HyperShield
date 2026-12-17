@@ -228,6 +228,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                     battery = battery,
                     capsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
                     mode = currentSettings.chargingGlowMode,
+                    widthDp = currentSettings.chargingCapsuleWidthDp,
+                    heightDp = currentSettings.chargingCapsuleHeightDp,
+                    topOffsetDp = currentSettings.chargingCapsuleTopOffsetDp,
                 )
             }
             SmartChargingMonitor.evaluate(
@@ -237,6 +240,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 targetPercent = currentSettings.smartChargeTargetPercent,
                 liveChargingCapsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
                 chargingGlowMode = currentSettings.chargingGlowMode,
+                capsuleWidthDp = currentSettings.chargingCapsuleWidthDp,
+                capsuleHeightDp = currentSettings.chargingCapsuleHeightDp,
+                capsuleTopOffsetDp = currentSettings.chargingCapsuleTopOffsetDp,
             )
         }
     }
@@ -296,6 +302,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
             targetPercent = currentSettings.smartChargeTargetPercent,
             liveChargingCapsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
             chargingGlowMode = currentSettings.chargingGlowMode,
+            capsuleWidthDp = currentSettings.chargingCapsuleWidthDp,
+            capsuleHeightDp = currentSettings.chargingCapsuleHeightDp,
+            capsuleTopOffsetDp = currentSettings.chargingCapsuleTopOffsetDp,
         )
     }
 
@@ -895,6 +904,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 targetPercent = updated.smartChargeTargetPercent,
                 liveChargingCapsuleEnabled = updated.liveChargingCapsuleEnabled,
                 chargingGlowMode = updated.chargingGlowMode,
+                capsuleWidthDp = updated.chargingCapsuleWidthDp,
+                capsuleHeightDp = updated.chargingCapsuleHeightDp,
+                capsuleTopOffsetDp = updated.chargingCapsuleTopOffsetDp,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
@@ -918,6 +930,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 targetPercent = valid,
                 liveChargingCapsuleEnabled = updated.liveChargingCapsuleEnabled,
                 chargingGlowMode = updated.chargingGlowMode,
+                capsuleWidthDp = updated.chargingCapsuleWidthDp,
+                capsuleHeightDp = updated.chargingCapsuleHeightDp,
+                capsuleTopOffsetDp = updated.chargingCapsuleTopOffsetDp,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
@@ -944,6 +959,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 battery = _batteryTelemetry.value,
                 capsuleEnabled = enabled,
                 mode = updated.chargingGlowMode,
+                widthDp = updated.chargingCapsuleWidthDp,
+                heightDp = updated.chargingCapsuleHeightDp,
+                topOffsetDp = updated.chargingCapsuleTopOffsetDp,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
@@ -960,6 +978,89 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 battery = _batteryTelemetry.value,
                 capsuleEnabled = updated.liveChargingCapsuleEnabled,
                 mode = mode,
+                widthDp = updated.chargingCapsuleWidthDp,
+                heightDp = updated.chargingCapsuleHeightDp,
+                topOffsetDp = updated.chargingCapsuleTopOffsetDp,
+            )
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun previewChargingCapsuleAppearance(
+        widthDp: Int,
+        heightDp: Int,
+        topOffsetDp: Int,
+    ) {
+        val w = widthDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP,
+        )
+        val h = heightDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP,
+        )
+        val top = topOffsetDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP,
+        )
+        ChargingGlowOverlay.updateLayoutDimensions(appContext, w, h, top)
+    }
+
+    fun setChargingCapsuleWidthDp(widthDp: Int) {
+        val clamped = widthDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP,
+        )
+        viewModelScope.launch {
+            preferences.setChargingCapsuleWidthDp(clamped)
+            val updated = settings.value.copy(chargingCapsuleWidthDp = clamped)
+            ChargingGlowOverlay.updateLayoutDimensions(
+                appContext,
+                updated.chargingCapsuleWidthDp,
+                updated.chargingCapsuleHeightDp,
+                updated.chargingCapsuleTopOffsetDp,
+            )
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setChargingCapsuleHeightDp(heightDp: Int) {
+        val clamped = heightDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP,
+        )
+        viewModelScope.launch {
+            preferences.setChargingCapsuleHeightDp(clamped)
+            val updated = settings.value.copy(chargingCapsuleHeightDp = clamped)
+            ChargingGlowOverlay.updateLayoutDimensions(
+                appContext,
+                updated.chargingCapsuleWidthDp,
+                updated.chargingCapsuleHeightDp,
+                updated.chargingCapsuleTopOffsetDp,
+            )
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setChargingCapsuleTopOffsetDp(topOffsetDp: Int) {
+        val clamped = topOffsetDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP,
+        )
+        viewModelScope.launch {
+            preferences.setChargingCapsuleTopOffsetDp(clamped)
+            val updated = settings.value.copy(chargingCapsuleTopOffsetDp = clamped)
+            ChargingGlowOverlay.updateLayoutDimensions(
+                appContext,
+                updated.chargingCapsuleWidthDp,
+                updated.chargingCapsuleHeightDp,
+                updated.chargingCapsuleTopOffsetDp,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
@@ -970,8 +1071,16 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
     fun previewLiveChargingCapsule(): Boolean =
         LiveChargingCapsuleManager.showPreview(appContext, _batteryTelemetry.value)
 
-    fun testChargingGlow(): Boolean =
-        ChargingGlowOverlay.showTestGlow(appContext, _batteryTelemetry.value)
+    fun testChargingGlow(): Boolean {
+        val current = settings.value
+        return ChargingGlowOverlay.showTestGlow(
+            context = appContext,
+            battery = _batteryTelemetry.value,
+            widthDp = current.chargingCapsuleWidthDp,
+            heightDp = current.chargingCapsuleHeightDp,
+            topOffsetDp = current.chargingCapsuleTopOffsetDp,
+        )
+    }
 
     fun addSelectedGame(packageName: String) {
         viewModelScope.launch {

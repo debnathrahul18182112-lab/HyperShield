@@ -153,6 +153,9 @@ class FloatingFpsService : Service() {
     private var smartChargeTargetPercent: Int = HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
     private var liveChargingCapsuleEnabled: Boolean = true
     private var chargingGlowMode: ChargingGlowMode = ChargingGlowMode.BURST
+    private var chargingCapsuleWidthDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_WIDTH_DP
+    private var chargingCapsuleHeightDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_HEIGHT_DP
+    private var chargingCapsuleTopOffsetDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_TOP_OFFSET_DP
     private var autoGamePackages: Set<String> = emptySet()
     private var customPrivateDns: String = ""
 
@@ -917,6 +920,45 @@ class FloatingFpsService : Service() {
         intent.getStringExtra(EXTRA_CHARGING_GLOW_MODE)?.let {
             chargingGlowMode = ChargingGlowMode.fromId(it)
         }
+        var capsuleDimensionsUpdated = false
+        if (intent.hasExtra(EXTRA_CHARGING_CAPSULE_WIDTH_DP)) {
+            chargingCapsuleWidthDp = intent.getIntExtra(
+                EXTRA_CHARGING_CAPSULE_WIDTH_DP,
+                chargingCapsuleWidthDp,
+            ).coerceIn(
+                HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP,
+                HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP,
+            )
+            capsuleDimensionsUpdated = true
+        }
+        if (intent.hasExtra(EXTRA_CHARGING_CAPSULE_HEIGHT_DP)) {
+            chargingCapsuleHeightDp = intent.getIntExtra(
+                EXTRA_CHARGING_CAPSULE_HEIGHT_DP,
+                chargingCapsuleHeightDp,
+            ).coerceIn(
+                HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP,
+            )
+            capsuleDimensionsUpdated = true
+        }
+        if (intent.hasExtra(EXTRA_CHARGING_CAPSULE_TOP_OFFSET_DP)) {
+            chargingCapsuleTopOffsetDp = intent.getIntExtra(
+                EXTRA_CHARGING_CAPSULE_TOP_OFFSET_DP,
+                chargingCapsuleTopOffsetDp,
+            ).coerceIn(
+                HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP,
+                HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP,
+            )
+            capsuleDimensionsUpdated = true
+        }
+        if (capsuleDimensionsUpdated) {
+            ChargingGlowOverlay.updateLayoutDimensions(
+                this,
+                chargingCapsuleWidthDp,
+                chargingCapsuleHeightDp,
+                chargingCapsuleTopOffsetDp,
+            )
+        }
         if (intent.hasExtra(EXTRA_CUSTOM_PRIVATE_DNS)) {
             customPrivateDns = intent.getStringExtra(EXTRA_CUSTOM_PRIVATE_DNS)?.trim().orEmpty()
         }
@@ -1053,6 +1095,18 @@ class FloatingFpsService : Service() {
         smartChargeTargetPercent = state.smartChargeTargetPercent
         liveChargingCapsuleEnabled = state.liveChargingCapsuleEnabled
         chargingGlowMode = state.chargingGlowMode
+        chargingCapsuleWidthDp = state.chargingCapsuleWidthDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP,
+        )
+        chargingCapsuleHeightDp = state.chargingCapsuleHeightDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP,
+        )
+        chargingCapsuleTopOffsetDp = state.chargingCapsuleTopOffsetDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP,
+        )
         autoGamePackages = state.autoFpsGamePackages
         customPrivateDns = state.customPrivateDns
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
@@ -2736,6 +2790,9 @@ class FloatingFpsService : Service() {
                 targetPercent = smartChargeTargetPercent,
                 liveChargingCapsuleEnabled = liveChargingCapsuleEnabled,
                 chargingGlowMode = chargingGlowMode,
+                capsuleWidthDp = chargingCapsuleWidthDp,
+                capsuleHeightDp = chargingCapsuleHeightDp,
+                capsuleTopOffsetDp = chargingCapsuleTopOffsetDp,
             )
             latestBatteryTempC = battery.temperatureC
             latestPowerWatts = if (battery.livePowerWatts in 0.05f..200f) battery.livePowerWatts else Float.NaN
@@ -3020,6 +3077,9 @@ class FloatingFpsService : Service() {
         const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
         const val EXTRA_LIVE_CAPSULE_ENABLED = "extra_live_capsule_enabled"
         const val EXTRA_CHARGING_GLOW_MODE = "extra_charging_glow_mode"
+        const val EXTRA_CHARGING_CAPSULE_WIDTH_DP = "extra_charging_capsule_width_dp"
+        const val EXTRA_CHARGING_CAPSULE_HEIGHT_DP = "extra_charging_capsule_height_dp"
+        const val EXTRA_CHARGING_CAPSULE_TOP_OFFSET_DP = "extra_charging_capsule_top_offset_dp"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
         const val EXTRA_CUSTOM_PRIVATE_DNS = "extra_custom_private_dns"
 
@@ -3188,6 +3248,9 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_SMART_CHARGE_TARGET, state.smartChargeTargetPercent)
                 putExtra(EXTRA_LIVE_CAPSULE_ENABLED, state.liveChargingCapsuleEnabled)
                 putExtra(EXTRA_CHARGING_GLOW_MODE, state.chargingGlowMode.id)
+                putExtra(EXTRA_CHARGING_CAPSULE_WIDTH_DP, state.chargingCapsuleWidthDp)
+                putExtra(EXTRA_CHARGING_CAPSULE_HEIGHT_DP, state.chargingCapsuleHeightDp)
+                putExtra(EXTRA_CHARGING_CAPSULE_TOP_OFFSET_DP, state.chargingCapsuleTopOffsetDp)
                 putStringArrayListExtra(
                     EXTRA_AUTO_GAME_PACKAGES,
                     ArrayList(state.autoFpsGamePackages),

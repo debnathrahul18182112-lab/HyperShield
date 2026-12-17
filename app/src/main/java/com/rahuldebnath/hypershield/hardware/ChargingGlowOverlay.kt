@@ -1,5 +1,7 @@
 package com.rahuldebnath.hypershield.hardware
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -7,9 +9,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
@@ -21,37 +27,71 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import com.rahuldebnath.hypershield.data.ChargingGlowMode
+import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
+import kotlin.math.PI
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Ultra-lightweight, touch-through liquid charging aura rendered cleanly beneath the top
- * system capsule/cutout when charging is active on supported devices.
+ * Crash-proof, 100% touch-through Green Animated Charging Aura & Capsule rendered
+ * cleanly over/around the top system capsule/cutout when charging is active.
  *
- * Strictly gated behind [Settings.canDrawOverlays] and [LiveCapsuleSupport.isSupported]
- * for automatic triggers, detaches cleanly on screen off / power disconnect, and uses zero
- * background timers while idle.
+ * All WindowManager and ValueAnimator operations execute strictly on the main thread,
+ * guarded by [Settings.canDrawOverlays], parent/attachment checks, and [runCatching].
  */
 object ChargingGlowOverlay {
 
     private const val BURST_HOLD_MS = 4_500L
-    private const val FADE_IN_MS = 320L
+    private const val FADE_IN_MS = 300L
     private const val FADE_OUT_MS = 420L
+
+    private const val AURA_PAD_H_DP = 28f
+    private const val AURA_PAD_TOP_DP = 18f
+    private const val AURA_PAD_BOTTOM_DP = 28f
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var appContextRef: Context? = null
 
+    @Volatile
     private var glowView: ChargingGlowView? = null
+
+    @Volatile
     private var windowManager: WindowManager? = null
+
+    @Volatile
     private var activeBurstToken: Long = 0L
+
+    @Volatile
     private var isBurstActive: Boolean = false
+
+    @Volatile
     private var lastIsCharging: Boolean = false
-    private var lastAccentColor: Int = LiveChargingCapsuleManager.COLOR_AQUA_EMERALD
+
+    @Volatile
+    private var lastAccentColor: Int = LiveChargingCapsuleManager.COLOR_CHARGING_GREEN
+
+    @Volatile
     private var lastMode: ChargingGlowMode = ChargingGlowMode.BURST
+
+    @Volatile
     private var lastCapsuleEnabled: Boolean = true
+
+    @Volatile
+    private var lastWidthDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_WIDTH_DP
+
+    @Volatile
+    private var lastHeightDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_HEIGHT_DP
+
+    @Volatile
+    private var lastTopOffsetDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_TOP_OFFSET_DP
+
+    @Volatile
     private var screenStateReceiver: BroadcastReceiver? = null
 
     fun onPowerConnected(
@@ -59,17 +99,21 @@ object ChargingGlowOverlay {
         battery: BatteryTelemetry?,
         capsuleEnabled: Boolean,
         mode: ChargingGlowMode,
+        widthDp: Int = lastWidthDp,
+        heightDp: Int = lastHeightDp,
+        topOffsetDp: Int = lastTopOffsetDp,
     ) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: return
         appContextRef = appContext
         lastCapsuleEnabled = capsuleEnabled
         lastMode = mode
         lastIsCharging = true
+        storeDimensions(widthDp, heightDp, topOffsetDp)
 
         if (!capsuleEnabled ||
             mode == ChargingGlowMode.OFF ||
             !LiveCapsuleSupport.isSupported(appContext) ||
-            !Settings.canDrawOverlays(appContext)
+            !canDrawOverlaySafely(appContext)
         ) {
             clear(appContext)
             return
@@ -99,11 +143,15 @@ object ChargingGlowOverlay {
         battery: BatteryTelemetry,
         capsuleEnabled: Boolean,
         mode: ChargingGlowMode,
+        widthDp: Int = lastWidthDp,
+        heightDp: Int = lastHeightDp,
+        topOffsetDp: Int = lastTopOffsetDp,
     ) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: return
         appContextRef = appContext
         lastCapsuleEnabled = capsuleEnabled
         lastMode = mode
+        val dimensionsChanged = storeDimensions(widthDp, heightDp, topOffsetDp)
 
         if (!battery.isCharging) {
             lastIsCharging = false
@@ -117,7 +165,7 @@ object ChargingGlowOverlay {
         if (!capsuleEnabled ||
             mode == ChargingGlowMode.OFF ||
             !LiveCapsuleSupport.isSupported(appContext) ||
-            !Settings.canDrawOverlays(appContext)
+            !canDrawOverlaySafely(appContext)
         ) {
             if (!isBurstActive) {
                 clear(appContext)
@@ -137,7 +185,15 @@ object ChargingGlowOverlay {
                 if (becameCharging) {
                     triggerBurst(appContext, accent, continuousAlpha = false)
                 } else if (isBurstActive) {
-                    mainHandler.post { glowView?.updateAccentColor(accent) }
+                    mainHandler.post {
+                        runCatching {
+                            val view = glowView ?: return@runCatching
+                            view.updateAccentColor(accent)
+                            if (dimensionsChanged) {
+                                applyDimensionsToViewOnMain(appContext, view)
+                            }
+                        }
+                    }
                 }
             }
             ChargingGlowMode.CONTINUOUS -> {
@@ -154,7 +210,7 @@ object ChargingGlowOverlay {
 
     fun onPowerDisconnected(context: Context) {
         lastIsCharging = false
-        clear(context.applicationContext)
+        clear(context.applicationContext ?: context)
     }
 
     fun onModeChanged(
@@ -162,11 +218,15 @@ object ChargingGlowOverlay {
         battery: BatteryTelemetry?,
         capsuleEnabled: Boolean,
         mode: ChargingGlowMode,
+        widthDp: Int = lastWidthDp,
+        heightDp: Int = lastHeightDp,
+        topOffsetDp: Int = lastTopOffsetDp,
     ) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: return
         appContextRef = appContext
         lastCapsuleEnabled = capsuleEnabled
         lastMode = mode
+        storeDimensions(widthDp, heightDp, topOffsetDp)
 
         if (!capsuleEnabled || mode == ChargingGlowMode.OFF) {
             clear(appContext)
@@ -177,7 +237,7 @@ object ChargingGlowOverlay {
         lastIsCharging = isCharging
         if (!isCharging ||
             !LiveCapsuleSupport.isSupported(appContext) ||
-            !Settings.canDrawOverlays(appContext)
+            !canDrawOverlaySafely(appContext)
         ) {
             clear(appContext)
             return
@@ -206,17 +266,38 @@ object ChargingGlowOverlay {
         }
     }
 
+    fun updateLayoutDimensions(
+        context: Context,
+        widthDp: Int,
+        heightDp: Int,
+        topOffsetDp: Int,
+    ) {
+        val appContext = context.applicationContext ?: return
+        appContextRef = appContext
+        storeDimensions(widthDp, heightDp, topOffsetDp)
+        mainHandler.post {
+            runCatching {
+                val view = glowView ?: return@runCatching
+                applyDimensionsToViewOnMain(appContext, view)
+            }
+        }
+    }
+
     /**
-     * Triggers a 4.5-second preview burst of the Charging Glow Aura on demand.
+     * Triggers a 4.5-second preview burst of the Green Charging Capsule & Aura on demand.
      * Returns false if Draw Over Other Apps permission is not granted.
      */
     fun showTestGlow(
         context: Context,
         battery: BatteryTelemetry? = null,
+        widthDp: Int = lastWidthDp,
+        heightDp: Int = lastHeightDp,
+        topOffsetDp: Int = lastTopOffsetDp,
     ): Boolean {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: return false
         appContextRef = appContext
-        if (!Settings.canDrawOverlays(appContext)) return false
+        storeDimensions(widthDp, heightDp, topOffsetDp)
+        if (!canDrawOverlaySafely(appContext)) return false
         val watts = battery?.livePowerWatts?.takeIf { it > 0.5f } ?: 22.0f
         val tempC = battery?.temperatureC ?: 34.0f
         val accent = LiveChargingCapsuleManager.resolveAccentColor(watts, tempC).first
@@ -226,12 +307,35 @@ object ChargingGlowOverlay {
     }
 
     fun clear(context: Context) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         isBurstActive = false
         activeBurstToken += 1L
         unregisterScreenReceiver(appContext)
         detachViewOnly()
     }
+
+    private fun storeDimensions(widthDp: Int, heightDp: Int, topOffsetDp: Int): Boolean {
+        val clampedW = widthDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP,
+        )
+        val clampedH = heightDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP,
+        )
+        val clampedTop = topOffsetDp.coerceIn(
+            HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP,
+            HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP,
+        )
+        val changed = clampedW != lastWidthDp || clampedH != lastHeightDp || clampedTop != lastTopOffsetDp
+        lastWidthDp = clampedW
+        lastHeightDp = clampedH
+        lastTopOffsetDp = clampedTop
+        return changed
+    }
+
+    private fun canDrawOverlaySafely(context: Context): Boolean =
+        runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
     private fun triggerBurst(
         context: Context,
@@ -242,34 +346,39 @@ object ChargingGlowOverlay {
         activeBurstToken = token
         isBurstActive = true
         mainHandler.post {
-            if (activeBurstToken != token) return@post
-            val view = ensureAttachedView(context) ?: return@post
-            view.setContinuousIntensity(continuousAlpha)
-            view.updateAccentColor(accentColor)
-            view.fadeInAndPulse(FADE_IN_MS)
+            runCatching {
+                if (activeBurstToken != token) return@runCatching
+                val view = ensureAttachedViewOnMain(context) ?: return@runCatching
+                applyDimensionsToViewOnMain(context, view)
+                view.setContinuousIntensity(continuousAlpha)
+                view.updateAccentColor(accentColor)
+                view.fadeInAndPulse(FADE_IN_MS)
 
-            mainHandler.postDelayed(
-                Runnable {
-                    if (activeBurstToken != token) return@Runnable
-                    val currentView = glowView
-                    if (currentView == null) {
-                        isBurstActive = false
-                        return@Runnable
-                    }
-                    currentView.fadeOut(FADE_OUT_MS) {
-                        if (activeBurstToken == token) {
-                            isBurstActive = false
-                            if (lastMode != ChargingGlowMode.CONTINUOUS || !lastIsCharging || !lastCapsuleEnabled) {
-                                detachViewImmediate()
-                            } else {
-                                currentView.setContinuousIntensity(true)
-                                currentView.fadeInAndPulse(240L)
+                mainHandler.postDelayed(
+                    Runnable {
+                        runCatching {
+                            if (activeBurstToken != token) return@runCatching
+                            val currentView = glowView
+                            if (currentView == null) {
+                                isBurstActive = false
+                                return@runCatching
+                            }
+                            currentView.fadeOut(FADE_OUT_MS) {
+                                if (activeBurstToken == token) {
+                                    isBurstActive = false
+                                    if (lastMode != ChargingGlowMode.CONTINUOUS || !lastIsCharging || !lastCapsuleEnabled) {
+                                        detachViewImmediateOnMain()
+                                    } else {
+                                        currentView.setContinuousIntensity(true)
+                                        currentView.fadeInAndPulse(240L)
+                                    }
+                                }
                             }
                         }
-                    }
-                },
-                BURST_HOLD_MS,
-            )
+                    },
+                    BURST_HOLD_MS,
+                )
+            }
         }
     }
 
@@ -277,25 +386,88 @@ object ChargingGlowOverlay {
         isBurstActive = false
         activeBurstToken += 1L
         mainHandler.post {
-            val view = ensureAttachedView(context) ?: return@post
-            view.setContinuousIntensity(true)
-            view.updateAccentColor(accentColor)
-            view.ensureBreathingStarted()
+            runCatching {
+                val view = ensureAttachedViewOnMain(context) ?: return@runCatching
+                applyDimensionsToViewOnMain(context, view)
+                view.setContinuousIntensity(true)
+                view.updateAccentColor(accentColor)
+                view.ensureAnimationsStarted()
+            }
         }
     }
 
-    private fun ensureAttachedView(context: Context): ChargingGlowView? {
-        if (!Settings.canDrawOverlays(context)) return null
+    private fun ensureAttachedViewOnMain(context: Context): ChargingGlowView? {
+        if (!canDrawOverlaySafely(context)) return null
         val existing = glowView
-        if (existing != null && existing.isAttachedToWindow) {
+        if (existing != null && existing.parent != null && existing.isAttachedToWindow) {
             return existing
         }
 
-        val wm = (windowManager ?: context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-            ?.also { windowManager = it }
-            ?: return null
-
+        val wm = resolveWindowManager(context) ?: return null
         val view = existing ?: ChargingGlowView(context).also { glowView = it }
+        view.updateCapsuleGeometry(lastWidthDp, lastHeightDp, AURA_PAD_TOP_DP)
+        val params = buildWindowLayoutParams(context, lastWidthDp, lastHeightDp, lastTopOffsetDp)
+
+        return runCatching {
+            if (view.parent == null && !view.isAttachedToWindow) {
+                wm.addView(view, params)
+            }
+            view
+        }.getOrElse {
+            glowView = null
+            null
+        }
+    }
+
+    private fun applyDimensionsToViewOnMain(context: Context, view: ChargingGlowView) {
+        view.updateCapsuleGeometry(lastWidthDp, lastHeightDp, AURA_PAD_TOP_DP)
+        if (!canDrawOverlaySafely(context)) return
+        val wm = resolveWindowManager(context) ?: return
+        if (view.parent != null && view.isAttachedToWindow) {
+            val params = buildWindowLayoutParams(context, lastWidthDp, lastHeightDp, lastTopOffsetDp)
+            runCatching {
+                wm.updateViewLayout(view, params)
+            }
+        }
+    }
+
+    private fun resolveWindowManager(context: Context): WindowManager? {
+        windowManager?.let { return it }
+        val appCtx = context.applicationContext ?: context
+        return (appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.also {
+            windowManager = it
+        }
+    }
+
+    private fun buildWindowLayoutParams(
+        context: Context,
+        capsuleWidthDp: Int,
+        capsuleHeightDp: Int,
+        topOffsetDp: Int,
+    ): WindowManager.LayoutParams {
+        val metrics = context.resources.displayMetrics
+        val widthPx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            capsuleWidthDp + (AURA_PAD_H_DP * 2f),
+            metrics,
+        ).roundToInt().coerceAtLeast(16)
+        val heightPx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            capsuleHeightDp + AURA_PAD_TOP_DP + AURA_PAD_BOTTOM_DP,
+            metrics,
+        ).roundToInt().coerceAtLeast(16)
+        val yPx = (
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                topOffsetDp.toFloat(),
+                metrics,
+            ) - TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                AURA_PAD_TOP_DP,
+                metrics,
+            )
+            ).roundToInt()
+
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -303,18 +475,7 @@ object ChargingGlowOverlay {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        val widthPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            300f,
-            context.resources.displayMetrics,
-        ).roundToInt()
-        val heightPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            116f,
-            context.resources.displayMetrics,
-        ).roundToInt()
-
-        val params = WindowManager.LayoutParams(
+        return WindowManager.LayoutParams(
             widthPx,
             heightPx,
             overlayType,
@@ -326,48 +487,43 @@ object ChargingGlowOverlay {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = 0
-            y = 0
+            y = yPx
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-
-        return try {
-            if (!view.isAttachedToWindow) {
-                wm.addView(view, params)
-            }
-            view
-        } catch (_: Throwable) {
-            glowView = null
-            null
-        }
     }
 
     private fun detachViewOnly() {
-        mainHandler.post { detachViewImmediate() }
+        mainHandler.post { detachViewImmediateOnMain() }
     }
 
-    private fun detachViewImmediate() {
+    private fun detachViewImmediateOnMain() {
         val view = glowView ?: return
         glowView = null
-        view.stopAnimators()
-        try {
-            if (view.isAttachedToWindow) {
-                windowManager?.removeViewImmediate(view)
-            }
-        } catch (_: Throwable) {
-            try {
-                windowManager?.removeView(view)
-            } catch (_: Throwable) {
-                // Already removed
+        runCatching { view.stopAnimators() }
+        val wm = windowManager ?: appContextRef?.let { resolveWindowManager(it) }
+        if (wm != null && (view.parent != null || view.isAttachedToWindow)) {
+            val removedImmediate = runCatching {
+                wm.removeViewImmediate(view)
+                true
+            }.getOrDefault(false)
+            if (!removedImmediate) {
+                runCatching {
+                    if (view.parent != null || view.isAttachedToWindow) {
+                        wm.removeView(view)
+                    }
+                }
             }
         }
     }
 
     private fun isScreenInteractive(context: Context): Boolean {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-        return pm.isInteractive
+        val pm = runCatching {
+            context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        }.getOrNull() ?: return true
+        return runCatching { pm.isInteractive }.getOrDefault(true)
     }
 
     private fun registerScreenReceiver(context: Context) {
@@ -382,7 +538,7 @@ object ChargingGlowOverlay {
                             lastCapsuleEnabled &&
                             lastMode == ChargingGlowMode.CONTINUOUS &&
                             LiveCapsuleSupport.isSupported(appCtx) &&
-                            Settings.canDrawOverlays(appCtx)
+                            canDrawOverlaySafely(appCtx)
                         ) {
                             showContinuous(appCtx, lastAccentColor)
                         }
@@ -390,42 +546,57 @@ object ChargingGlowOverlay {
                 }
             }
         }
-        try {
+        runCatching {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
             }
             context.registerReceiver(receiver, filter)
             screenStateReceiver = receiver
-        } catch (_: Throwable) {
-            // Safe fallback
         }
     }
 
     private fun unregisterScreenReceiver(context: Context) {
         val receiver = screenStateReceiver ?: return
         screenStateReceiver = null
-        try {
+        runCatching {
             context.unregisterReceiver(receiver)
-        } catch (_: Throwable) {
-            // Already unregistered
         }
     }
 
     private class ChargingGlowView(context: Context) : View(context) {
 
-        private var accentColor: Int = LiveChargingCapsuleManager.COLOR_AQUA_EMERALD
+        private var accentColor: Int = LiveChargingCapsuleManager.COLOR_CHARGING_GREEN
+        private var capsuleWidthDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_WIDTH_DP
+        private var capsuleHeightDp: Int = HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_HEIGHT_DP
+        private var topPadDp: Float = AURA_PAD_TOP_DP
+
         private var pulseProgress: Float = 0.5f
+        private var waveProgress: Float = 0f
         private var fadeMultiplier: Float = 0f
         private var continuousSubtle: Boolean = false
 
         private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val capsuleBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val capsuleWavePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val capsuleRibbonPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val capsuleRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+
+        private val capsuleRect = RectF()
+        private val capsuleClipPath = Path()
+        private val wavePath = Path()
+        private val waveMatrix = Matrix()
+
+        private var cachedWaveWidthPx: Float = -1f
+        private var cachedWaveAccentColor: Int = 0
+        private var waveShader: LinearGradient? = null
 
         private var pulseAnimator: ValueAnimator? = null
+        private var waveAnimator: ValueAnimator? = null
         private var fadeAnimator: ValueAnimator? = null
-
-        private val topAnchorOffsetPx = dpToPx(8f)
+        private var fadeToken: Long = 0L
 
         init {
             isClickable = false
@@ -434,26 +605,38 @@ object ChargingGlowOverlay {
             setLayerType(LAYER_TYPE_HARDWARE, null)
         }
 
-        fun setContinuousIntensity(continuous: Boolean) {
-            continuousSubtle = continuous
+        fun updateCapsuleGeometry(widthDp: Int, heightDp: Int, auraTopPadDp: Float) {
+            capsuleWidthDp = widthDp
+            capsuleHeightDp = heightDp
+            topPadDp = auraTopPadDp
+            requestLayout()
             invalidate()
+        }
+
+        fun setContinuousIntensity(continuous: Boolean) {
+            if (continuousSubtle != continuous) {
+                continuousSubtle = continuous
+                invalidate()
+            }
         }
 
         fun updateAccentColor(color: Int) {
             if (accentColor != color) {
                 accentColor = color
+                waveShader = null
                 invalidate()
             }
         }
 
         fun fadeInAndPulse(durationMs: Long) {
-            ensureBreathingStarted()
+            ensureAnimationsStarted()
+            fadeToken += 1L
             fadeAnimator?.cancel()
             fadeAnimator = ValueAnimator.ofFloat(fadeMultiplier, 1f).apply {
                 duration = durationMs
                 interpolator = AccelerateDecelerateInterpolator()
                 addUpdateListener { anim ->
-                    fadeMultiplier = anim.animatedValue as Float
+                    fadeMultiplier = (anim.animatedValue as? Float) ?: fadeMultiplier
                     invalidate()
                 }
                 start()
@@ -461,46 +644,85 @@ object ChargingGlowOverlay {
         }
 
         fun fadeOut(durationMs: Long, onFinished: () -> Unit) {
+            val currentToken = ++fadeToken
             fadeAnimator?.cancel()
+            var finished = false
+            var cancelled = false
+            fun dispatchFinishOnce() {
+                if (!finished) {
+                    finished = true
+                    onFinished()
+                }
+            }
             fadeAnimator = ValueAnimator.ofFloat(fadeMultiplier, 0f).apply {
                 duration = durationMs
                 interpolator = AccelerateDecelerateInterpolator()
                 addUpdateListener { anim ->
-                    fadeMultiplier = anim.animatedValue as Float
+                    fadeMultiplier = (anim.animatedValue as? Float) ?: 0f
                     invalidate()
-                    if (fadeMultiplier <= 0.01f && !anim.isRunning) {
-                        onFinished()
-                    }
                 }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                    }
+
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (!cancelled && fadeToken == currentToken) {
+                            dispatchFinishOnce()
+                        }
+                    }
+                })
                 start()
             }
-            mainHandler.postDelayed(onFinished, durationMs + 30L)
         }
 
-        fun ensureBreathingStarted() {
+        fun ensureAnimationsStarted() {
             if (fadeMultiplier < 0.99f && fadeAnimator == null) {
                 fadeInAndPulse(FADE_IN_MS)
             }
-            if (pulseAnimator?.isRunning == true) return
-            pulseAnimator?.cancel()
-            pulseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 2_200L
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.REVERSE
-                interpolator = AccelerateDecelerateInterpolator()
-                addUpdateListener { anim ->
-                    pulseProgress = anim.animatedValue as Float
-                    invalidate()
+            if (pulseAnimator?.isRunning != true) {
+                pulseAnimator?.cancel()
+                pulseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 2_100L
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.REVERSE
+                    interpolator = AccelerateDecelerateInterpolator()
+                    addUpdateListener { anim ->
+                        pulseProgress = (anim.animatedValue as? Float) ?: 0.5f
+                        invalidate()
+                    }
+                    start()
                 }
-                start()
+            }
+            if (waveAnimator?.isRunning != true) {
+                waveAnimator?.cancel()
+                waveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 1_650L
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.RESTART
+                    interpolator = LinearInterpolator()
+                    addUpdateListener { anim ->
+                        waveProgress = (anim.animatedValue as? Float) ?: 0f
+                        invalidate()
+                    }
+                    start()
+                }
             }
         }
 
         fun stopAnimators() {
+            fadeToken += 1L
             pulseAnimator?.cancel()
             pulseAnimator = null
+            waveAnimator?.cancel()
+            waveAnimator = null
             fadeAnimator?.cancel()
             fadeAnimator = null
+        }
+
+        override fun onDetachedFromWindow() {
+            stopAnimators()
+            super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -509,65 +731,132 @@ object ChargingGlowOverlay {
             val h = height.toFloat()
             if (w <= 4f || h <= 4f || fadeMultiplier <= 0.01f) return
 
-            val cx = w * 0.5f
-            val cy = topAnchorOffsetPx
+            val capW = dpToPx(capsuleWidthDp.toFloat()).coerceIn(dpToPx(40f), w)
+            val capH = dpToPx(capsuleHeightDp.toFloat()).coerceIn(dpToPx(12f), h)
+            val left = (w - capW) * 0.5f
+            val top = dpToPx(topPadDp).coerceIn(0f, max(0f, h - capH))
+            capsuleRect.set(left, top, left + capW, top + capH)
 
-            val modeScale = if (continuousSubtle) 0.56f else 1.0f
-            val breathAlphaFactor = (0.68f + (0.32f * pulseProgress)) * fadeMultiplier * modeScale
-            val breathRadiusFactor = 0.88f + (0.12f * pulseProgress)
+            val cx = capsuleRect.centerX()
+            val cy = capsuleRect.centerY()
+            val modeScale = if (continuousSubtle) 0.72f else 1.0f
+            val breathAlphaFactor = (0.72f + (0.28f * pulseProgress)) * fadeMultiplier * modeScale
+            val breathRadiusFactor = 0.90f + (0.10f * pulseProgress)
 
             val r = Color.red(accentColor)
             val g = Color.green(accentColor)
             val b = Color.blue(accentColor)
 
-            // Stretch horizontally beneath the top status bar capsule while guaranteeing 0% alpha
-            // cleanly inside both horizontal and vertical window bounds (zero hard edges).
-            val baseRadius = min(w / (2f * 1.68f), (h - cy) / 0.94f) * breathRadiusFactor
-            if (baseRadius <= 4f) return
+            // 1. Soft breathing outer aura radiating around the capsule
+            val maxHorizScale = 1.48f
+            val maxVertScale = 0.88f
+            val baseRadius = min(w / (2f * maxHorizScale), (h - cy) / maxVertScale) * breathRadiusFactor
+            if (baseRadius > 4f) {
+                val outerAlpha = (142f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
+                val midAlpha = (68f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
+                val softAlpha = (22f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
+                auraPaint.shader = RadialGradient(
+                    cx,
+                    cy,
+                    baseRadius,
+                    intArrayOf(
+                        Color.argb(outerAlpha, r, g, b),
+                        Color.argb(midAlpha, r, g, b),
+                        Color.argb(softAlpha, r, g, b),
+                        Color.argb(0, r, g, b),
+                    ),
+                    floatArrayOf(0f, 0.36f, 0.72f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.save()
+                canvas.scale(maxHorizScale, maxVertScale, cx, cy)
+                canvas.drawCircle(cx, cy, baseRadius, auraPaint)
+                canvas.restore()
+            }
 
-            val outerAlpha = (145f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
-            val midAlpha = (74f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
-            val softAlpha = (24f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
+            // 2. Translucent Green Charging Capsule Body
+            val cornerRadius = capH * 0.5f
+            capsuleClipPath.reset()
+            capsuleClipPath.addRoundRect(capsuleRect, cornerRadius, cornerRadius, Path.Direction.CW)
 
-            auraPaint.shader = RadialGradient(
-                cx,
-                cy,
-                baseRadius,
-                intArrayOf(
-                    Color.argb(outerAlpha, r, g, b),
-                    Color.argb(midAlpha, r, g, b),
-                    Color.argb(softAlpha, r, g, b),
-                    Color.argb(0, r, g, b),
-                ),
-                floatArrayOf(0f, 0.34f, 0.70f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+            val bgAlpha = (186f * fadeMultiplier * (if (continuousSubtle) 0.84f else 1f))
+                .roundToInt()
+                .coerceIn(0, 255)
+            capsuleBgPaint.color = Color.argb(bgAlpha, 6, 22, 16)
+            canvas.drawPath(capsuleClipPath, capsuleBgPaint)
 
+            // 3. Flowing 60fps Green Charging Energy Wave & Shimmer clipped inside capsule
             canvas.save()
-            canvas.scale(1.66f, 0.92f, cx, cy)
-            canvas.drawCircle(cx, cy, baseRadius, auraPaint)
+            canvas.clipPath(capsuleClipPath)
+
+            val shaderWidth = capW * 1.15f
+            if (waveShader == null || cachedWaveWidthPx != shaderWidth || cachedWaveAccentColor != accentColor) {
+                cachedWaveWidthPx = shaderWidth
+                cachedWaveAccentColor = accentColor
+                val highlightTint = Color.argb(215, min(255, r + 90), min(255, g + 25), min(255, b + 80))
+                val deepEmerald = Color.argb(140, 16, 185, 129)
+                waveShader = LinearGradient(
+                    0f,
+                    0f,
+                    shaderWidth,
+                    0f,
+                    intArrayOf(
+                        Color.argb(18, r, g, b),
+                        deepEmerald,
+                        Color.argb(220, r, g, b),
+                        highlightTint,
+                        Color.argb(220, r, g, b),
+                        deepEmerald,
+                        Color.argb(18, r, g, b),
+                    ),
+                    floatArrayOf(0f, 0.22f, 0.40f, 0.50f, 0.60f, 0.78f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+
+            val sweepStart = capsuleRect.left - shaderWidth
+            val sweepDistance = capW + (shaderWidth * 1.15f)
+            val sweepX = sweepStart + (waveProgress * sweepDistance)
+            waveMatrix.setTranslate(sweepX, 0f)
+            waveShader?.setLocalMatrix(waveMatrix)
+            capsuleWavePaint.shader = waveShader
+            capsuleWavePaint.alpha = (168f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
+            canvas.drawRect(capsuleRect, capsuleWavePaint)
+
+            // Subtle liquid sine energy ribbon gliding along the capsule floor
+            val phase = waveProgress * (2f * PI.toFloat())
+            val waveBaseY = capsuleRect.top + capH * 0.64f
+            val amplitude = max(dpToPx(2.2f), capH * 0.14f)
+            wavePath.reset()
+            wavePath.moveTo(capsuleRect.left, capsuleRect.bottom + 2f)
+            val steps = 16
+            for (i in 0..steps) {
+                val frac = i.toFloat() / steps.toFloat()
+                val px = capsuleRect.left + (capW * frac)
+                val py = waveBaseY + (sin(phase + frac * (2.6f * PI.toFloat())) * amplitude)
+                wavePath.lineTo(px, py)
+            }
+            wavePath.lineTo(capsuleRect.right, capsuleRect.bottom + 2f)
+            wavePath.close()
+
+            capsuleRibbonPaint.color = Color.argb(
+                (92f * breathAlphaFactor).roundToInt().coerceIn(0, 255),
+                r,
+                g,
+                b,
+            )
+            canvas.drawPath(wavePath, capsuleRibbonPaint)
             canvas.restore()
 
-            // Crisp luminous inner halo right around the capsule edge
-            val coreRadius = baseRadius * 0.52f
-            val coreAlpha = (110f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
-            val coreMidAlpha = (38f * breathAlphaFactor).roundToInt().coerceIn(0, 255)
-            corePaint.shader = RadialGradient(
-                cx,
-                cy,
-                coreRadius,
-                intArrayOf(
-                    Color.argb(coreAlpha, 248, 250, 252),
-                    Color.argb(coreMidAlpha, r, g, b),
-                    Color.argb(0, r, g, b),
-                ),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP,
+            // 4. Crisp luminous green rim stroke around capsule
+            capsuleRimPaint.strokeWidth = dpToPx(1.25f)
+            capsuleRimPaint.color = Color.argb(
+                (225f * breathAlphaFactor).roundToInt().coerceIn(0, 255),
+                r,
+                g,
+                b,
             )
-            canvas.save()
-            canvas.scale(1.50f, 0.64f, cx, cy)
-            canvas.drawCircle(cx, cy, coreRadius, corePaint)
-            canvas.restore()
+            canvas.drawRoundRect(capsuleRect, cornerRadius, cornerRadius, capsuleRimPaint)
         }
 
         private fun dpToPx(dp: Float): Float =

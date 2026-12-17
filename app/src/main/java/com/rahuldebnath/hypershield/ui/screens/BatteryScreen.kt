@@ -63,7 +63,7 @@ import com.rahuldebnath.hypershield.ui.components.LiquidGlassCard
 import com.rahuldebnath.hypershield.ui.components.SectionHeader
 import com.rahuldebnath.hypershield.ui.components.StatusPill
 import com.rahuldebnath.hypershield.ui.theme.HyperAmber
-import com.rahuldebnath.hypershield.ui.theme.HyperBlue
+import com.rahuldebnath.hypershield.ui.theme.HyperChargingGreen
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
@@ -88,6 +88,10 @@ fun BatteryScreen(
     onSelectSmartChargeTarget: (Int) -> Unit,
     onToggleLiveChargingCapsule: (Boolean) -> Unit = {},
     onSelectChargingGlowMode: (ChargingGlowMode) -> Unit = {},
+    onPreviewChargingCapsuleAppearance: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onChangeChargingCapsuleWidthDp: (Int) -> Unit = {},
+    onChangeChargingCapsuleHeightDp: (Int) -> Unit = {},
+    onChangeChargingCapsuleTopOffsetDp: (Int) -> Unit = {},
     onPreviewLiveCapsule: () -> Boolean = { false },
     onTestChargingGlow: () -> Boolean = { false },
     modifier: Modifier = Modifier,
@@ -186,6 +190,9 @@ fun BatteryScreen(
                     battery = battery,
                     enabled = settings.liveChargingCapsuleEnabled,
                     chargingGlowMode = settings.chargingGlowMode,
+                    capsuleWidthDp = settings.chargingCapsuleWidthDp,
+                    capsuleHeightDp = settings.chargingCapsuleHeightDp,
+                    capsuleTopOffsetDp = settings.chargingCapsuleTopOffsetDp,
                     hasPostNotifications = hasPostNotifications,
                     needsPromotedPermission = supportsAndroid16Capsule && !hasPromotedPermission,
                     onToggleEnabled = { nextEnabled ->
@@ -193,6 +200,10 @@ fun BatteryScreen(
                         onToggleLiveChargingCapsule(nextEnabled)
                     },
                     onSelectChargingGlowMode = onSelectChargingGlowMode,
+                    onPreviewCapsuleAppearance = onPreviewChargingCapsuleAppearance,
+                    onChangeCapsuleWidthDp = onChangeChargingCapsuleWidthDp,
+                    onChangeCapsuleHeightDp = onChangeChargingCapsuleHeightDp,
+                    onChangeCapsuleTopOffsetDp = onChangeChargingCapsuleTopOffsetDp,
                     onRequestNotificationPermission = { requestNotificationPermissionIfNeeded() },
                     onOpenPromotedSettings = { LiveCapsuleSupport.openPromotedNotificationSettings(context) },
                     onPreviewClick = {
@@ -430,11 +441,11 @@ fun BatteryScreen(
             item {
                 GlassOptionCard(
                     title = "Live Charging Capsule",
-                    subtitle = "Native status capsule • Glow: ${settings.chargingGlowMode.label}",
+                    subtitle = "Native status capsule • ${settings.chargingCapsuleWidthDp}×${settings.chargingCapsuleHeightDp}dp • ${settings.chargingGlowMode.label}",
                     icon = Icons.Rounded.BatteryChargingFull,
-                    iconAccent = HyperBlue,
+                    iconAccent = HyperChargingGreen,
                     statusBadgeText = if (settings.liveChargingCapsuleEnabled) "ON" else "OFF",
-                    statusBadgeColor = if (settings.liveChargingCapsuleEnabled) HyperCyan else TextSecondary,
+                    statusBadgeColor = if (settings.liveChargingCapsuleEnabled) HyperChargingGreen else TextSecondary,
                     onClick = { activeDetail = BatteryDetailScreen.LIVE_CHARGING_CAPSULE },
                     modifier = Modifier.testTag("battery_option_live_capsule"),
                 )

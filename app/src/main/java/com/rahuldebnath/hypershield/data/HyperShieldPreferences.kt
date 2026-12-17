@@ -113,6 +113,9 @@ data class HyperShieldSettingsState(
     val customPrivateDns: String = "",
     val liveChargingCapsuleEnabled: Boolean = true,
     val chargingGlowMode: ChargingGlowMode = ChargingGlowMode.BURST,
+    val chargingCapsuleWidthDp: Int = DEFAULT_CHARGING_CAPSULE_WIDTH_DP,
+    val chargingCapsuleHeightDp: Int = DEFAULT_CHARGING_CAPSULE_HEIGHT_DP,
+    val chargingCapsuleTopOffsetDp: Int = DEFAULT_CHARGING_CAPSULE_TOP_OFFSET_DP,
 ) {
     val hasAnyOverlayEnabled: Boolean
         get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly || crosshairEnabled
@@ -174,6 +177,18 @@ data class HyperShieldSettingsState(
             0xFFFFFFFF.toInt(), // White
             0xFFE879F9.toInt(), // Magenta
         )
+
+        const val MIN_CHARGING_CAPSULE_WIDTH_DP = 100
+        const val MAX_CHARGING_CAPSULE_WIDTH_DP = 280
+        const val DEFAULT_CHARGING_CAPSULE_WIDTH_DP = 168
+
+        const val MIN_CHARGING_CAPSULE_HEIGHT_DP = 20
+        const val MAX_CHARGING_CAPSULE_HEIGHT_DP = 64
+        const val DEFAULT_CHARGING_CAPSULE_HEIGHT_DP = 32
+
+        const val MIN_CHARGING_CAPSULE_TOP_OFFSET_DP = 0
+        const val MAX_CHARGING_CAPSULE_TOP_OFFSET_DP = 60
+        const val DEFAULT_CHARGING_CAPSULE_TOP_OFFSET_DP = 8
     }
 }
 
@@ -217,6 +232,9 @@ class HyperShieldPreferences(private val context: Context) {
         val CUSTOM_PRIVATE_DNS = stringPreferencesKey("custom_private_dns")
         val LIVE_CHARGING_CAPSULE_ENABLED = booleanPreferencesKey("live_charging_capsule_enabled")
         val CHARGING_GLOW_MODE = stringPreferencesKey("charging_glow_mode")
+        val CHARGING_CAPSULE_WIDTH_DP = intPreferencesKey("charging_capsule_width_dp")
+        val CHARGING_CAPSULE_HEIGHT_DP = intPreferencesKey("charging_capsule_height_dp")
+        val CHARGING_CAPSULE_TOP_OFFSET_DP = intPreferencesKey("charging_capsule_top_offset_dp")
     }
 
     val settingsFlow: Flow<HyperShieldSettingsState> = context.hyperShieldDataStore.data.map { prefs ->
@@ -342,6 +360,24 @@ class HyperShieldPreferences(private val context: Context) {
             customPrivateDns = prefs[Keys.CUSTOM_PRIVATE_DNS]?.trim().orEmpty(),
             liveChargingCapsuleEnabled = prefs[Keys.LIVE_CHARGING_CAPSULE_ENABLED] ?: true,
             chargingGlowMode = ChargingGlowMode.fromId(prefs[Keys.CHARGING_GLOW_MODE]),
+            chargingCapsuleWidthDp = (prefs[Keys.CHARGING_CAPSULE_WIDTH_DP]
+                ?: HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_WIDTH_DP)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP,
+                    HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP,
+                ),
+            chargingCapsuleHeightDp = (prefs[Keys.CHARGING_CAPSULE_HEIGHT_DP]
+                ?: HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_HEIGHT_DP)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP,
+                    HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP,
+                ),
+            chargingCapsuleTopOffsetDp = (prefs[Keys.CHARGING_CAPSULE_TOP_OFFSET_DP]
+                ?: HyperShieldSettingsState.DEFAULT_CHARGING_CAPSULE_TOP_OFFSET_DP)
+                .coerceIn(
+                    HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP,
+                    HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP,
+                ),
         )
     }
 
@@ -609,6 +645,33 @@ class HyperShieldPreferences(private val context: Context) {
     suspend fun setChargingGlowMode(mode: ChargingGlowMode) {
         context.hyperShieldDataStore.edit { prefs ->
             prefs[Keys.CHARGING_GLOW_MODE] = mode.id
+        }
+    }
+
+    suspend fun setChargingCapsuleWidthDp(widthDp: Int) {
+        context.hyperShieldDataStore.edit { prefs ->
+            prefs[Keys.CHARGING_CAPSULE_WIDTH_DP] = widthDp.coerceIn(
+                HyperShieldSettingsState.MIN_CHARGING_CAPSULE_WIDTH_DP,
+                HyperShieldSettingsState.MAX_CHARGING_CAPSULE_WIDTH_DP,
+            )
+        }
+    }
+
+    suspend fun setChargingCapsuleHeightDp(heightDp: Int) {
+        context.hyperShieldDataStore.edit { prefs ->
+            prefs[Keys.CHARGING_CAPSULE_HEIGHT_DP] = heightDp.coerceIn(
+                HyperShieldSettingsState.MIN_CHARGING_CAPSULE_HEIGHT_DP,
+                HyperShieldSettingsState.MAX_CHARGING_CAPSULE_HEIGHT_DP,
+            )
+        }
+    }
+
+    suspend fun setChargingCapsuleTopOffsetDp(topOffsetDp: Int) {
+        context.hyperShieldDataStore.edit { prefs ->
+            prefs[Keys.CHARGING_CAPSULE_TOP_OFFSET_DP] = topOffsetDp.coerceIn(
+                HyperShieldSettingsState.MIN_CHARGING_CAPSULE_TOP_OFFSET_DP,
+                HyperShieldSettingsState.MAX_CHARGING_CAPSULE_TOP_OFFSET_DP,
+            )
         }
     }
 

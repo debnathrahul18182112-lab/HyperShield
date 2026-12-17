@@ -416,6 +416,12 @@ fun HyperShieldApp(
                                 onSelectSmartChargeTarget = { viewModel.setSmartChargeTargetPercent(it) },
                                 onToggleLiveChargingCapsule = { viewModel.setLiveChargingCapsuleEnabled(it) },
                                 onSelectChargingGlowMode = { viewModel.setChargingGlowMode(it) },
+                                onPreviewChargingCapsuleAppearance = { w, h, top ->
+                                    viewModel.previewChargingCapsuleAppearance(w, h, top)
+                                },
+                                onChangeChargingCapsuleWidthDp = { viewModel.setChargingCapsuleWidthDp(it) },
+                                onChangeChargingCapsuleHeightDp = { viewModel.setChargingCapsuleHeightDp(it) },
+                                onChangeChargingCapsuleTopOffsetDp = { viewModel.setChargingCapsuleTopOffsetDp(it) },
                                 onPreviewLiveCapsule = { viewModel.previewLiveChargingCapsule() },
                                 onTestChargingGlow = { viewModel.testChargingGlow() },
                             )

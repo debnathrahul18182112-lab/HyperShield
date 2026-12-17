@@ -30,7 +30,8 @@ import org.json.JSONObject
  * Manages the Live Charging Capsule ongoing notification on supported devices
  * (Android 16+ Promoted Live Updates and HyperOS 3+ native capsules).
  *
- * Completely no-ops on unsupported devices and clears immediately on power disconnect.
+ * Completely no-ops on unsupported devices, uses crash-proof guards around every
+ * OEM / notification call, and clears immediately on power disconnect.
  */
 object LiveChargingCapsuleManager {
 
@@ -39,8 +40,8 @@ object LiveChargingCapsuleManager {
     private const val UPDATE_THROTTLE_MS = 3_000L
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
-    val COLOR_FAST_CYAN: Int = Color.parseColor("#00E5FF")
-    val COLOR_AQUA_EMERALD: Int = Color.parseColor("#2CE5C6")
+    val COLOR_CHARGING_GREEN: Int = Color.parseColor("#00E676")
+    val COLOR_AQUA_EMERALD: Int = COLOR_CHARGING_GREEN
     val COLOR_WARM_AMBER: Int = Color.parseColor("#F59E0B")
 
     private val iconBitmapCache = LruCache<Int, Bitmap>(4)
@@ -54,31 +55,32 @@ object LiveChargingCapsuleManager {
     @Volatile
     private var lastPostedPercent: Int = -1
 
-    fun resolveAccentColor(watts: Float, tempC: Float): Pair<Int, String> = when {
-        tempC >= 41.0f -> COLOR_WARM_AMBER to "#F59E0B"
-        watts >= 18.0f -> COLOR_FAST_CYAN to "#00E5FF"
-        else -> COLOR_AQUA_EMERALD to "#2CE5C6"
-    }
+    fun resolveAccentColor(watts: Float, tempC: Float): Pair<Int, String> =
+        if (tempC >= 42.0f) {
+            COLOR_WARM_AMBER to "#F59E0B"
+        } else {
+            COLOR_CHARGING_GREEN to "#00E676"
+        }
 
     fun onBatteryUpdate(
         context: Context,
         battery: BatteryTelemetry? = null,
         enabled: Boolean = true,
         forceUpdate: Boolean = false,
-    ): Boolean {
-        val appContext = context.applicationContext
+    ): Boolean = runCatching {
+        val appContext = context.applicationContext ?: return@runCatching false
         if (!LiveCapsuleSupport.isSupported(appContext)) {
-            return false
+            return@runCatching false
         }
         if (!enabled) {
             clear(appContext)
-            return false
+            return@runCatching false
         }
 
         val liveSnapshot = readLiveChargingSnapshot(appContext, battery)
         if (!liveSnapshot.isCharging) {
             clear(appContext)
-            return false
+            return@runCatching false
         }
 
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -88,39 +90,35 @@ object LiveChargingCapsuleManager {
             !percentChanged &&
             (nowElapsed - lastUpdateElapsedMs) < UPDATE_THROTTLE_MS
         ) {
-            return true
+            return@runCatching true
         }
 
-        return postOrUpdateCapsule(appContext, liveSnapshot, nowElapsed)
-    }
+        postOrUpdateCapsule(appContext, liveSnapshot, nowElapsed)
+    }.getOrDefault(false)
 
     fun showPreview(
         context: Context,
         battery: BatteryTelemetry? = null,
-    ): Boolean {
-        val appContext = context.applicationContext
-        if (!LiveCapsuleSupport.isSupported(appContext)) return false
+    ): Boolean = runCatching {
+        val appContext = context.applicationContext ?: return@runCatching false
+        if (!LiveCapsuleSupport.isSupported(appContext)) return@runCatching false
         val liveSnapshot = readLiveChargingSnapshot(appContext, battery)
-        if (!liveSnapshot.isCharging) return false
-        return postOrUpdateCapsule(appContext, liveSnapshot, SystemClock.elapsedRealtime())
-    }
+        if (!liveSnapshot.isCharging) return@runCatching false
+        postOrUpdateCapsule(appContext, liveSnapshot, SystemClock.elapsedRealtime())
+    }.getOrDefault(false)
 
     fun clear(context: Context) {
+        val appContext = context.applicationContext ?: context
         if (!isCapsuleActive && lastPostedPercent == -1) {
-            // Still ensure any stale notification on supported devices is dismissed if needed
-            if (!LiveCapsuleSupport.isSupported(context)) return
+            if (!runCatching { LiveCapsuleSupport.isSupported(appContext) }.getOrDefault(false)) return
         }
-        try {
-            val nm = context.applicationContext
-                .getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        runCatching {
+            val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIFICATION_ID)
-        } catch (_: Exception) {
-            // Ignore cancellation errors
-        } finally {
-            isCapsuleActive = false
-            lastPostedPercent = -1
-            lastUpdateElapsedMs = 0L
         }
+        isCapsuleActive = false
+        lastPostedPercent = -1
+        lastUpdateElapsedMs = 0L
     }
 
     private data class ChargingCapsuleSnapshot(
@@ -135,16 +133,12 @@ object LiveChargingCapsuleManager {
         context: Context,
         fallback: BatteryTelemetry?,
     ): ChargingCapsuleSnapshot {
-        val intent = try {
+        val intent = runCatching {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        } catch (_: Exception) {
-            null
-        }
-        val batteryManager = try {
+        }.getOrNull()
+        val batteryManager = runCatching {
             context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        } catch (_: Exception) {
-            null
-        }
+        }.getOrNull()
 
         val status = intent?.getIntExtra(
             BatteryManager.EXTRA_STATUS,
@@ -162,11 +156,9 @@ object LiveChargingCapsuleManager {
             else -> plugged != 0 || (fallback?.isCharging == true)
         }
 
-        val capProp = try {
+        val capProp = runCatching {
             batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: Int.MIN_VALUE
-        } catch (_: Exception) {
-            Int.MIN_VALUE
-        }
+        }.getOrDefault(Int.MIN_VALUE)
         val intentLevel = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val intentScale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val intentPercent = if (intentLevel >= 0 && intentScale > 0) {
@@ -184,11 +176,9 @@ object LiveChargingCapsuleManager {
             else -> rawVoltage
         }
 
-        val rawCurrent = try {
+        val rawCurrent = runCatching {
             batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Int.MIN_VALUE
-        } catch (_: Exception) {
-            Int.MIN_VALUE
-        }
+        }.getOrDefault(Int.MIN_VALUE)
         val currentMa = when {
             rawCurrent == Int.MIN_VALUE || rawCurrent == 0 -> abs(fallback?.currentMa ?: 0f)
             abs(rawCurrent) > 20_000 -> abs(rawCurrent / 1000f)
@@ -229,9 +219,9 @@ object LiveChargingCapsuleManager {
             return false
         }
 
-        return try {
+        return runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                ?: return false
+                ?: return@runCatching false
 
             ensureSilentChannel(context, nm)
 
@@ -241,25 +231,27 @@ object LiveChargingCapsuleManager {
                 "${"%.1f".format(Locale.US, snapshot.watts)}W"
             }
             val tempText = "${"%.1f".format(Locale.US, snapshot.tempC)}°C"
-            val shortChipText = "⚡ $wattageText • ${snapshot.percent}%"
+            // Ultra-compact status chip text (no spaces or wide emoji) so % never truncates
+            val shortChipText = "$wattageText•${snapshot.percent}%"
             val (accentColor, accentHex) = resolveAccentColor(snapshot.watts, snapshot.tempC)
             val glowingBadgeBitmap = getOrCreateGlowingBadgeBitmap(context, accentColor)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-            val contentPendingIntent = PendingIntent.getActivity(
-                context,
-                2097,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+            val contentPendingIntent = runCatching {
+                PendingIntent.getActivity(
+                    context,
+                    2097,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }.getOrNull()
 
             val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_shield)
-                .setLargeIcon(glowingBadgeBitmap)
                 .setColor(accentColor)
-                .setContentTitle("⚡ Live Charging • ${snapshot.percent}%")
+                .setContentTitle("Live Charging • ${snapshot.percent}%")
                 .setContentText("$wattageText • $tempText • ${snapshot.pluggedSource}")
                 .setSubText(snapshot.pluggedSource)
                 .setOngoing(true)
@@ -268,7 +260,12 @@ object LiveChargingCapsuleManager {
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setProgress(100, snapshot.percent, false)
-                .setContentIntent(contentPendingIntent)
+            if (glowingBadgeBitmap != null) {
+                builder.setLargeIcon(glowingBadgeBitmap)
+            }
+            if (contentPendingIntent != null) {
+                builder.setContentIntent(contentPendingIntent)
+            }
 
             val extras = Bundle()
 
@@ -296,27 +293,25 @@ object LiveChargingCapsuleManager {
             lastUpdateElapsedMs = nowElapsed
             lastPostedPercent = snapshot.percent
             true
-        } catch (_: SecurityException) {
-            false
-        } catch (_: Throwable) {
-            false
-        }
+        }.getOrDefault(false)
     }
 
     private fun ensureSilentChannel(context: Context, nm: NotificationManager) {
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            context.getString(R.string.live_capsule_channel_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = context.getString(R.string.live_capsule_channel_desc)
-            setSound(null, null)
-            enableVibration(false)
-            enableLights(false)
-            setShowBadge(false)
+        runCatching {
+            if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                context.getString(R.string.live_capsule_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = context.getString(R.string.live_capsule_channel_desc)
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
         }
-        nm.createNotificationChannel(channel)
     }
 
     private fun applyAndroid16LiveUpdateFields(
@@ -327,31 +322,30 @@ object LiveChargingCapsuleManager {
         extras.putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
         if (Build.VERSION.SDK_INT < 36) return
 
-        try {
+        runCatching {
             val promotedMethod = Notification.Builder::class.java.getMethod(
                 "setRequestPromotedOngoing",
                 Boolean::class.javaPrimitiveType,
             )
             promotedMethod.invoke(builder, true)
-        } catch (_: Throwable) {
-            // Safely guarded by EXTRA_REQUEST_PROMOTED_ONGOING
         }
 
-        try {
+        val setStringOk = runCatching {
             val shortTextMethod = Notification.Builder::class.java.getMethod(
                 "setShortCriticalText",
                 String::class.java,
             )
             shortTextMethod.invoke(builder, shortCriticalText)
-        } catch (_: Throwable) {
-            try {
+            true
+        }.getOrDefault(false)
+
+        if (!setStringOk) {
+            runCatching {
                 val charSeqMethod = Notification.Builder::class.java.getMethod(
                     "setShortCriticalText",
                     CharSequence::class.java,
                 )
                 charSeqMethod.invoke(builder, shortCriticalText)
-            } catch (_: Throwable) {
-                // OEM build does not expose setShortCriticalText
             }
         }
     }
@@ -364,173 +358,178 @@ object LiveChargingCapsuleManager {
         shortChipText: String,
         accentHex: String,
     ) {
-        val baseInfo = JSONObject().apply {
-            put("type", 2)
-            put("title", "⚡ Live Charging • ${snapshot.percent}%")
-            put("content", "Charging Speed: $wattageText • Temp: $tempText")
-            put("subContent", snapshot.pluggedSource)
-        }
-        val progressInfo = JSONObject().apply {
-            put("progress", snapshot.percent)
-            put("colorProgress", accentHex)
-            put("isCCW", false)
-        }
-        val hintInfo = JSONObject().apply {
-            put("type", 1)
-            put("title", "⚡ $wattageText")
-            put("content", "${snapshot.percent}% • $tempText")
-        }
-        val paramIsland = JSONObject().apply {
-            put("islandProperty", 1)
-            put(
-                "bigIslandArea",
-                JSONObject().apply {
-                    put(
-                        "imageTextInfoLeft",
-                        JSONObject().apply {
-                            put("type", 1)
-                            put(
-                                "textInfo",
-                                JSONObject().apply {
-                                    put("title", "⚡ $wattageText")
-                                    put("content", tempText)
-                                },
-                            )
-                        },
-                    )
-                    put(
-                        "imageTextInfoRight",
-                        JSONObject().apply {
-                            put("type", 1)
-                            put(
-                                "textInfo",
-                                JSONObject().apply {
-                                    put("title", "${snapshot.percent}%")
-                                    put("content", "Charging")
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-            put(
-                "smallIslandArea",
-                JSONObject().apply {
-                    put(
-                        "combinePicInfo",
-                        JSONObject().apply {
-                            put("picInfo", JSONObject().put("type", 1))
-                            put(
-                                "progressInfo",
-                                JSONObject().apply {
-                                    put("progress", snapshot.percent)
-                                    put("color", accentHex)
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-        }
+        runCatching {
+            val baseInfo = JSONObject().apply {
+                put("type", 2)
+                put("title", "Live Charging • ${snapshot.percent}%")
+                put("content", "Charging Speed: $wattageText • Temp: $tempText")
+                put("subContent", snapshot.pluggedSource)
+            }
+            val progressInfo = JSONObject().apply {
+                put("progress", snapshot.percent)
+                put("colorProgress", accentHex)
+                put("isCCW", false)
+            }
+            val hintInfo = JSONObject().apply {
+                put("type", 1)
+                put("title", wattageText)
+                put("content", "${snapshot.percent}% • $tempText")
+            }
+            val paramIsland = JSONObject().apply {
+                put("islandProperty", 1)
+                put(
+                    "bigIslandArea",
+                    JSONObject().apply {
+                        put(
+                            "imageTextInfoLeft",
+                            JSONObject().apply {
+                                put("type", 1)
+                                put(
+                                    "textInfo",
+                                    JSONObject().apply {
+                                        put("title", wattageText)
+                                        put("content", tempText)
+                                    },
+                                )
+                            },
+                        )
+                        put(
+                            "imageTextInfoRight",
+                            JSONObject().apply {
+                                put("type", 1)
+                                put(
+                                    "textInfo",
+                                    JSONObject().apply {
+                                        put("title", "${snapshot.percent}%")
+                                        put("content", "Charging")
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+                put(
+                    "smallIslandArea",
+                    JSONObject().apply {
+                        put(
+                            "combinePicInfo",
+                            JSONObject().apply {
+                                put("picInfo", JSONObject().put("type", 1))
+                                put(
+                                    "progressInfo",
+                                    JSONObject().apply {
+                                        put("progress", snapshot.percent)
+                                        put("color", accentHex)
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            }
 
-        val paramV2 = JSONObject().apply {
-            put("business", "hypershield_live_charging")
-            put("ticker", shortChipText)
-            put("enableFloat", false)
-            put("isShowNotification", true)
-            put("updatable", true)
-            put("baseInfo", baseInfo)
-            put("progressInfo", progressInfo)
-            put("hintInfo", hintInfo)
-            put("param_island", paramIsland)
-        }
+            val paramV2 = JSONObject().apply {
+                put("business", "hypershield_live_charging")
+                put("ticker", shortChipText)
+                put("enableFloat", false)
+                put("isShowNotification", true)
+                put("updatable", true)
+                put("baseInfo", baseInfo)
+                put("progressInfo", progressInfo)
+                put("hintInfo", hintInfo)
+                put("param_island", paramIsland)
+            }
 
-        val focusJson = JSONObject().apply {
-            put("protocol", 1)
-            put("ticker", shortChipText)
-            put("enableFloat", false)
-            put("isShowNotification", true)
-            put("updatable", true)
-            put("baseInfo", baseInfo)
-            put("progressInfo", progressInfo)
-            put("hintInfo", hintInfo)
-            put("param_v2", paramV2)
-        }
+            val focusJson = JSONObject().apply {
+                put("protocol", 1)
+                put("ticker", shortChipText)
+                put("enableFloat", false)
+                put("isShowNotification", true)
+                put("updatable", true)
+                put("baseInfo", baseInfo)
+                put("progressInfo", progressInfo)
+                put("hintInfo", hintInfo)
+                put("param_v2", paramV2)
+            }
 
-        extras.putString("miui.focus.param", focusJson.toString())
-        extras.putString("miui.focus.ticker", shortChipText)
-        extras.putBoolean("miui.focus.enableFloat", false)
+            extras.putString("miui.focus.param", focusJson.toString())
+            extras.putString("miui.focus.ticker", shortChipText)
+            extras.putBoolean("miui.focus.enableFloat", false)
+        }
     }
 
-    private fun getOrCreateGlowingBadgeBitmap(context: Context, accentColor: Int): Bitmap {
-        iconBitmapCache.get(accentColor)?.let { cached ->
-            if (!cached.isRecycled) return cached
-        }
-        val sizePx = (96f * context.resources.displayMetrics.density / 2f)
-            .roundToInt()
-            .coerceIn(72, 144)
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val cx = sizePx * 0.5f
-        val cy = sizePx * 0.5f
-        val radius = sizePx * 0.46f
+    private fun getOrCreateGlowingBadgeBitmap(context: Context, accentColor: Int): Bitmap? {
+        return runCatching {
+            synchronized(iconBitmapCache) {
+                iconBitmapCache.get(accentColor)?.let { cached ->
+                    if (!cached.isRecycled) return@synchronized cached
+                }
+                val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+                val sizePx = (96f * density / 2f).roundToInt().coerceIn(72, 144)
+                val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                val cx = sizePx * 0.5f
+                val cy = sizePx * 0.5f
+                val radius = sizePx * 0.46f
 
-        val r = Color.red(accentColor)
-        val g = Color.green(accentColor)
-        val b = Color.blue(accentColor)
+                val r = Color.red(accentColor)
+                val g = Color.green(accentColor)
+                val b = Color.blue(accentColor)
 
-        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                cx,
-                cy,
-                radius,
-                intArrayOf(
-                    Color.argb(175, r, g, b),
-                    Color.argb(64, r, g, b),
-                    Color.argb(0, r, g, b),
-                ),
-                floatArrayOf(0.25f, 0.72f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawCircle(cx, cy, radius, haloPaint)
+                val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        cx,
+                        cy,
+                        radius,
+                        intArrayOf(
+                            Color.argb(185, r, g, b),
+                            Color.argb(72, r, g, b),
+                            Color.argb(0, r, g, b),
+                        ),
+                        floatArrayOf(0.25f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawCircle(cx, cy, radius, haloPaint)
 
-        val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B1228")
-            style = Paint.Style.FILL
-        }
-        canvas.drawCircle(cx, cy, radius * 0.68f, discPaint)
+                val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#071610")
+                    style = Paint.Style.FILL
+                }
+                canvas.drawCircle(cx, cy, radius * 0.68f, discPaint)
 
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
-            style = Paint.Style.STROKE
-            strokeWidth = sizePx * 0.045f
-        }
-        canvas.drawCircle(cx, cy, radius * 0.68f, ringPaint)
+                val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = accentColor
+                    style = Paint.Style.STROKE
+                    strokeWidth = sizePx * 0.048f
+                }
+                canvas.drawCircle(cx, cy, radius * 0.68f, ringPaint)
 
-        val boltPath = Path().apply {
-            moveTo(cx + sizePx * 0.04f, cy - sizePx * 0.21f)
-            lineTo(cx - sizePx * 0.13f, cy + sizePx * 0.02f)
-            lineTo(cx - sizePx * 0.01f, cy + sizePx * 0.02f)
-            lineTo(cx - sizePx * 0.05f, cy + sizePx * 0.21f)
-            lineTo(cx + sizePx * 0.13f, cy - sizePx * 0.02f)
-            lineTo(cx + sizePx * 0.01f, cy - sizePx * 0.02f)
-            close()
-        }
-        val boltGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(140, r, g, b)
-            style = Paint.Style.FILL_AND_STROKE
-            strokeWidth = sizePx * 0.04f
-        }
-        canvas.drawPath(boltPath, boltGlowPaint)
+                val boltPath = Path().apply {
+                    moveTo(cx + sizePx * 0.04f, cy - sizePx * 0.21f)
+                    lineTo(cx - sizePx * 0.13f, cy + sizePx * 0.02f)
+                    lineTo(cx - sizePx * 0.01f, cy + sizePx * 0.02f)
+                    lineTo(cx - sizePx * 0.05f, cy + sizePx * 0.21f)
+                    lineTo(cx + sizePx * 0.13f, cy - sizePx * 0.02f)
+                    lineTo(cx + sizePx * 0.01f, cy - sizePx * 0.02f)
+                    close()
+                }
+                val boltGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(150, r, g, b)
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = sizePx * 0.04f
+                }
+                canvas.drawPath(boltPath, boltGlowPaint)
 
-        val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F8FAFC")
-            style = Paint.Style.FILL
-        }
-        canvas.drawPath(boltPath, boltPaint)
+                val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#F8FAFC")
+                    style = Paint.Style.FILL
+                }
+                canvas.drawPath(boltPath, boltPaint)
 
-        iconBitmapCache.put(accentColor, bitmap)
-        return bitmap
+                iconBitmapCache.put(accentColor, bitmap)
+                bitmap
+            }
+        }.getOrNull()
     }
 }
