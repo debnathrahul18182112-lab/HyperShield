@@ -249,12 +249,12 @@ object ChargingGlowOverlay {
             view.fadeInAndPulse(FADE_IN_MS)
 
             mainHandler.postDelayed(
-                {
-                    if (activeBurstToken != token) return@post
+                Runnable {
+                    if (activeBurstToken != token) return@Runnable
                     val currentView = glowView
                     if (currentView == null) {
                         isBurstActive = false
-                        return@post
+                        return@Runnable
                     }
                     currentView.fadeOut(FADE_OUT_MS) {
                         if (activeBurstToken == token) {
