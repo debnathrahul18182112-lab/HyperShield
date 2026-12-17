@@ -71,6 +71,7 @@ import com.rahuldebnath.hypershield.ui.BatteryCurvePoint
 import com.rahuldebnath.hypershield.ui.ChargerSpeedTestState
 import com.rahuldebnath.hypershield.ui.components.GlassDetailTopBar
 import com.rahuldebnath.hypershield.ui.components.GlassSegmentedBar
+import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
 import com.rahuldebnath.hypershield.ui.components.LiquidGlassCard
 import com.rahuldebnath.hypershield.ui.components.ObsidianInnerSurface
 import com.rahuldebnath.hypershield.ui.components.StatusPill
