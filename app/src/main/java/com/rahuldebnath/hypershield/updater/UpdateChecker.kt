@@ -54,11 +54,11 @@ private sealed interface HttpFetchResult {
 
 object UpdateChecker {
     private const val REMOTE_JSON_URL =
-        "https://raw.githubusercontent.com/debnathrahul18182112-lab/HyperShield/main/remote.json"
+        "https://raw.githubusercontent.com/eclipse-lab-dev/HyperShield/main/remote.json"
     private const val GITHUB_RELEASES_API_URL =
-        "https://api.github.com/repos/debnathrahul18182112-lab/HyperShield/releases/latest"
+        "https://api.github.com/repos/eclipse-lab-dev/HyperShield/releases/latest"
     private const val DEFAULT_RELEASE_PAGE_URL =
-        "https://github.com/debnathrahul18182112-lab/HyperShield/releases/latest"
+        "https://github.com/eclipse-lab-dev/HyperShield/releases/latest"
     private const val UPDATE_APK_FILENAME = "HyperShield-update.apk"
 
     private const val CONNECT_TIMEOUT_MS = 15_000
@@ -462,7 +462,7 @@ object UpdateChecker {
     }
 
     private fun buildDefaultDirectApkUrl(version: String): String =
-        "https://github.com/debnathrahul18182112-lab/HyperShield/releases/latest/download/HyperShield-v$version.apk"
+        "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v$version.apk"
 
     private fun openConnectionFollowingRedirects(initialUrl: String): HttpURLConnection? {
         var currentUrl = initialUrl
