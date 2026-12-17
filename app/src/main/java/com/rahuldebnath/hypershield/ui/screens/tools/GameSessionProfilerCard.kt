@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,7 +63,7 @@ import java.util.Locale
 import kotlin.math.max
 
 private val TempGold = Color(0xFFFBBF24)
-private val GraphTroughBg = Color(0xFF090E1A)
+private val GraphTroughBg = Color(0xCC070C1E)
 
 @Composable
 fun GameSessionProfilerCard(
@@ -104,18 +105,19 @@ fun GameSessionProfilerCard(
             if (sessions.isNotEmpty()) {
                 Surface(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             showAllSessions = false
                             onClearSessions()
                         }
                         .testTag("game_sessions_clear_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    color = HyperRed.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, HyperRed.copy(alpha = 0.4f)),
+                    shape = RoundedCornerShape(14.dp),
+                    color = HyperRed.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, HyperRed.copy(alpha = 0.42f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -123,7 +125,7 @@ fun GameSessionProfilerCard(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Clear recorded game sessions",
                             tint = HyperRed,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "Clear",
@@ -178,17 +180,18 @@ fun GameSessionProfilerCard(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { showAllSessions = !showAllSessions }
                             .testTag("game_sessions_expand_button"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = ObsidianBg,
                         border = BorderStroke(1.dp, ObsidianBorder),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 13.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

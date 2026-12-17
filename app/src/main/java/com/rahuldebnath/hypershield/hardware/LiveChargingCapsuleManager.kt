@@ -7,10 +7,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.LruCache
 import com.example.MainActivity
 import com.example.R
 import java.util.Locale
@@ -31,6 +39,12 @@ object LiveChargingCapsuleManager {
     private const val UPDATE_THROTTLE_MS = 3_000L
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
+    val COLOR_FAST_CYAN: Int = Color.parseColor("#00E5FF")
+    val COLOR_AQUA_EMERALD: Int = Color.parseColor("#2CE5C6")
+    val COLOR_WARM_AMBER: Int = Color.parseColor("#F59E0B")
+
+    private val iconBitmapCache = LruCache<Int, Bitmap>(4)
+
     @Volatile
     private var isCapsuleActive: Boolean = false
 
@@ -39,6 +53,12 @@ object LiveChargingCapsuleManager {
 
     @Volatile
     private var lastPostedPercent: Int = -1
+
+    fun resolveAccentColor(watts: Float, tempC: Float): Pair<Int, String> = when {
+        tempC >= 41.0f -> COLOR_WARM_AMBER to "#F59E0B"
+        watts >= 18.0f -> COLOR_FAST_CYAN to "#00E5FF"
+        else -> COLOR_AQUA_EMERALD to "#2CE5C6"
+    }
 
     fun onBatteryUpdate(
         context: Context,
@@ -221,7 +241,9 @@ object LiveChargingCapsuleManager {
                 "${"%.1f".format(Locale.US, snapshot.watts)}W"
             }
             val tempText = "${"%.1f".format(Locale.US, snapshot.tempC)}°C"
-            val shortChipText = "$wattageText • ${snapshot.percent}%"
+            val shortChipText = "⚡ $wattageText • ${snapshot.percent}%"
+            val (accentColor, accentHex) = resolveAccentColor(snapshot.watts, snapshot.tempC)
+            val glowingBadgeBitmap = getOrCreateGlowingBadgeBitmap(context, accentColor)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -235,7 +257,9 @@ object LiveChargingCapsuleManager {
 
             val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_shield)
-                .setContentTitle("Live Charging • ${snapshot.percent}%")
+                .setLargeIcon(glowingBadgeBitmap)
+                .setColor(accentColor)
+                .setContentTitle("⚡ Live Charging • ${snapshot.percent}%")
                 .setContentText("$wattageText • $tempText • ${snapshot.pluggedSource}")
                 .setSubText(snapshot.pluggedSource)
                 .setOngoing(true)
@@ -259,6 +283,7 @@ object LiveChargingCapsuleManager {
                     wattageText = wattageText,
                     tempText = tempText,
                     shortChipText = shortChipText,
+                    accentHex = accentHex,
                 )
             }
 
@@ -337,21 +362,22 @@ object LiveChargingCapsuleManager {
         wattageText: String,
         tempText: String,
         shortChipText: String,
+        accentHex: String,
     ) {
         val baseInfo = JSONObject().apply {
             put("type", 2)
-            put("title", "Live Charging • ${snapshot.percent}%")
+            put("title", "⚡ Live Charging • ${snapshot.percent}%")
             put("content", "Charging Speed: $wattageText • Temp: $tempText")
             put("subContent", snapshot.pluggedSource)
         }
         val progressInfo = JSONObject().apply {
             put("progress", snapshot.percent)
-            put("colorProgress", "#10B981")
+            put("colorProgress", accentHex)
             put("isCCW", false)
         }
         val hintInfo = JSONObject().apply {
             put("type", 1)
-            put("title", "Charging Speed: $wattageText")
+            put("title", "⚡ $wattageText")
             put("content", "${snapshot.percent}% • $tempText")
         }
         val paramIsland = JSONObject().apply {
@@ -366,7 +392,7 @@ object LiveChargingCapsuleManager {
                             put(
                                 "textInfo",
                                 JSONObject().apply {
-                                    put("title", wattageText)
+                                    put("title", "⚡ $wattageText")
                                     put("content", tempText)
                                 },
                             )
@@ -398,7 +424,7 @@ object LiveChargingCapsuleManager {
                                 "progressInfo",
                                 JSONObject().apply {
                                     put("progress", snapshot.percent)
-                                    put("color", "#10B981")
+                                    put("color", accentHex)
                                 },
                             )
                         },
@@ -434,5 +460,77 @@ object LiveChargingCapsuleManager {
         extras.putString("miui.focus.param", focusJson.toString())
         extras.putString("miui.focus.ticker", shortChipText)
         extras.putBoolean("miui.focus.enableFloat", false)
+    }
+
+    private fun getOrCreateGlowingBadgeBitmap(context: Context, accentColor: Int): Bitmap {
+        iconBitmapCache.get(accentColor)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+        val sizePx = (96f * context.resources.displayMetrics.density / 2f)
+            .roundToInt()
+            .coerceIn(72, 144)
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val cx = sizePx * 0.5f
+        val cy = sizePx * 0.5f
+        val radius = sizePx * 0.46f
+
+        val r = Color.red(accentColor)
+        val g = Color.green(accentColor)
+        val b = Color.blue(accentColor)
+
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx,
+                cy,
+                radius,
+                intArrayOf(
+                    Color.argb(175, r, g, b),
+                    Color.argb(64, r, g, b),
+                    Color.argb(0, r, g, b),
+                ),
+                floatArrayOf(0.25f, 0.72f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawCircle(cx, cy, radius, haloPaint)
+
+        val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B1228")
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy, radius * 0.68f, discPaint)
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            style = Paint.Style.STROKE
+            strokeWidth = sizePx * 0.045f
+        }
+        canvas.drawCircle(cx, cy, radius * 0.68f, ringPaint)
+
+        val boltPath = Path().apply {
+            moveTo(cx + sizePx * 0.04f, cy - sizePx * 0.21f)
+            lineTo(cx - sizePx * 0.13f, cy + sizePx * 0.02f)
+            lineTo(cx - sizePx * 0.01f, cy + sizePx * 0.02f)
+            lineTo(cx - sizePx * 0.05f, cy + sizePx * 0.21f)
+            lineTo(cx + sizePx * 0.13f, cy - sizePx * 0.02f)
+            lineTo(cx + sizePx * 0.01f, cy - sizePx * 0.02f)
+            close()
+        }
+        val boltGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(140, r, g, b)
+            style = Paint.Style.FILL_AND_STROKE
+            strokeWidth = sizePx * 0.04f
+        }
+        canvas.drawPath(boltPath, boltGlowPaint)
+
+        val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F8FAFC")
+            style = Paint.Style.FILL
+        }
+        canvas.drawPath(boltPath, boltPaint)
+
+        iconBitmapCache.put(accentColor, bitmap)
+        return bitmap
     }
 }

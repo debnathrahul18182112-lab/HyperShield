@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.rahuldebnath.hypershield.gameturbo.FloatingFpsService
 import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.remote.EclipseRemoteManager
 import com.rahuldebnath.hypershield.ui.HyperShieldApp
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         EclipseRemoteManager.init(applicationContext)
         EclipseRemoteManager.refresh(applicationContext)
+        FloatingFpsService.ensureSyncedWithPreferences(applicationContext)
         requestedRoute = intent?.getStringExtra(ShortcutHelper.EXTRA_OPEN_ROUTE)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -41,6 +43,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         EclipseRemoteManager.refresh(applicationContext)
+        FloatingFpsService.ensureSyncedWithPreferences(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -1,7 +1,6 @@
 package com.rahuldebnath.hypershield.ui.screens.tools
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,13 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
@@ -26,7 +24,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -40,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -49,14 +45,14 @@ import androidx.compose.ui.unit.dp
 import com.rahuldebnath.hypershield.hardware.InstalledAppEntry
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.components.AppIconThumbnail
-import com.rahuldebnath.hypershield.ui.components.ObsidianCard
+import com.rahuldebnath.hypershield.ui.components.GlassCircleIconButton
+import com.rahuldebnath.hypershield.ui.components.LiquidGlassCard
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
-import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
 import com.rahuldebnath.hypershield.ui.theme.ObsidianCard as ObsidianCardColor
-import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
+import com.rahuldebnath.hypershield.ui.theme.TextOnAccent
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
@@ -84,13 +80,10 @@ fun AppManagerTab(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Compact Top Search + System Pill Row matching reference design
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -113,7 +106,7 @@ fun AppManagerTab(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("app_manager_search_input"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = HyperCyan,
                         unfocusedBorderColor = ObsidianBorder,
@@ -126,46 +119,40 @@ fun AppManagerTab(
 
                 Surface(
                     modifier = Modifier
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable { onToggleShowSystemApps(!showSystemApps) }
                         .testTag("show_system_apps_switch"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = if (showSystemApps) HyperCyan else ObsidianCardColor,
                     border = BorderStroke(1.dp, if (showSystemApps) HyperCyan else ObsidianBorder),
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "System",
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (showSystemApps) Color(0xFF001B20) else TextPrimary,
+                            color = if (showSystemApps) TextOnAccent else TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
 
-                IconButton(
+                GlassCircleIconButton(
                     onClick = onRefreshApps,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("refresh_app_manager_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh app list",
-                        tint = HyperCyan,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh app list",
+                    iconTint = HyperCyan,
+                    modifier = Modifier.testTag("refresh_app_manager_button"),
+                )
             }
         }
 
         if (isLoading) {
             item {
-                ObsidianCard {
+                LiquidGlassCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
@@ -183,7 +170,7 @@ fun AppManagerTab(
             }
         } else if (filteredApps.isEmpty()) {
             item {
-                ObsidianCard {
+                LiquidGlassCard {
                     Text(
                         text = "No matching apps found.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -195,12 +182,12 @@ fun AppManagerTab(
             items(filteredApps, key = { it.packageName }) { app ->
                 val isSelf = app.packageName == context.packageName
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = ObsidianCardColor,
                     border = BorderStroke(1.dp, ObsidianBorder),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .clickable(enabled = app.isLaunchable) {
                             SystemSettingsNavigator.launchApp(context, app.packageName)
                         },
@@ -208,14 +195,14 @@ fun AppManagerTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         AppIconThumbnail(
                             drawable = app.icon,
                             contentDescription = app.appName,
-                            size = 38.dp,
+                            size = 40.dp,
                         )
                         Column(
                             modifier = Modifier.weight(1f),
@@ -252,46 +239,22 @@ fun AppManagerTab(
                             )
                         }
 
-                        // Compact circular Info button
-                        Surface(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .clickable { SystemSettingsNavigator.openAppInfo(context, app.packageName) },
-                            shape = CircleShape,
-                            color = ObsidianInnerRow,
-                            border = BorderStroke(1.dp, ObsidianBorder),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = "App Info",
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
+                        GlassCircleIconButton(
+                            onClick = { SystemSettingsNavigator.openAppInfo(context, app.packageName) },
+                            icon = Icons.Outlined.Info,
+                            contentDescription = "App Info",
+                            iconTint = TextPrimary,
+                        )
 
                         if (!app.isSystemApp && !isSelf) {
-                            // Compact circular Red Uninstall button
-                            Surface(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .clickable { SystemSettingsNavigator.requestUninstallApp(context, app.packageName) },
-                                shape = CircleShape,
-                                color = HyperRed.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, HyperRed.copy(alpha = 0.35f)),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Uninstall",
-                                        tint = HyperRed,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
+                            GlassCircleIconButton(
+                                onClick = { SystemSettingsNavigator.requestUninstallApp(context, app.packageName) },
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Uninstall",
+                                iconTint = HyperRed,
+                                containerTint = HyperRed.copy(alpha = 0.14f),
+                                borderColor = HyperRed.copy(alpha = 0.40f),
+                            )
                         }
                     }
                 }

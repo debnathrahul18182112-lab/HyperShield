@@ -50,6 +50,19 @@ enum class CrosshairStyle(
     }
 }
 
+enum class ChargingGlowMode(
+    val id: String,
+    val label: String,
+) {
+    BURST("BURST", "Plug-in Burst"),
+    CONTINUOUS("CONTINUOUS", "Continuous"),
+    OFF("OFF", "Off");
+
+    companion object {
+        fun fromId(id: String?): ChargingGlowMode = entries.firstOrNull { it.id == id } ?: BURST
+    }
+}
+
 data class GameSessionRecord(
     val id: String,
     val packageName: String,
@@ -99,6 +112,7 @@ data class HyperShieldSettingsState(
     val gameSessions: List<GameSessionRecord> = emptyList(),
     val customPrivateDns: String = "",
     val liveChargingCapsuleEnabled: Boolean = true,
+    val chargingGlowMode: ChargingGlowMode = ChargingGlowMode.BURST,
 ) {
     val hasAnyOverlayEnabled: Boolean
         get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly || crosshairEnabled
@@ -202,6 +216,7 @@ class HyperShieldPreferences(private val context: Context) {
         val GAME_SESSIONS_JSON = stringPreferencesKey("game_sessions_json")
         val CUSTOM_PRIVATE_DNS = stringPreferencesKey("custom_private_dns")
         val LIVE_CHARGING_CAPSULE_ENABLED = booleanPreferencesKey("live_charging_capsule_enabled")
+        val CHARGING_GLOW_MODE = stringPreferencesKey("charging_glow_mode")
     }
 
     val settingsFlow: Flow<HyperShieldSettingsState> = context.hyperShieldDataStore.data.map { prefs ->
@@ -326,6 +341,7 @@ class HyperShieldPreferences(private val context: Context) {
             gameSessions = parseGameSessionsJson(prefs[Keys.GAME_SESSIONS_JSON]),
             customPrivateDns = prefs[Keys.CUSTOM_PRIVATE_DNS]?.trim().orEmpty(),
             liveChargingCapsuleEnabled = prefs[Keys.LIVE_CHARGING_CAPSULE_ENABLED] ?: true,
+            chargingGlowMode = ChargingGlowMode.fromId(prefs[Keys.CHARGING_GLOW_MODE]),
         )
     }
 
@@ -587,6 +603,12 @@ class HyperShieldPreferences(private val context: Context) {
     suspend fun setLiveChargingCapsuleEnabled(enabled: Boolean) {
         context.hyperShieldDataStore.edit { prefs ->
             prefs[Keys.LIVE_CHARGING_CAPSULE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setChargingGlowMode(mode: ChargingGlowMode) {
+        context.hyperShieldDataStore.edit { prefs ->
+            prefs[Keys.CHARGING_GLOW_MODE] = mode.id
         }
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,9 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -32,6 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,18 +42,24 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
+import com.rahuldebnath.hypershield.gameturbo.FloatingFpsService
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.InstalledAppEntry
 import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.ui.PermissionSnapshot
+import com.rahuldebnath.hypershield.ui.components.GlassCircleIconButton
 import com.rahuldebnath.hypershield.ui.components.HyperPrimaryGradient
+import com.rahuldebnath.hypershield.ui.components.LiquidGlassBackdrop
 import com.rahuldebnath.hypershield.ui.screens.tools.FpsTurboTab
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
-import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
-import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
 import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
+import com.rahuldebnath.hypershield.ui.theme.TextOnAccent
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
@@ -87,6 +94,14 @@ fun FpsTurboStandaloneScreen(
     onToggleLiveNetSpeed: (Boolean) -> Unit,
     onToggleLivePing: (Boolean) -> Unit,
     onToggleCrosshair: (Boolean) -> Unit,
+    onSelectCrosshairStyle: (CrosshairStyle) -> Unit = {},
+    onSelectCrosshairColor: (Int) -> Unit = {},
+    onPreviewCrosshairAppearance: (sizeDp: Int, opacity: Float) -> Unit = { _, _ -> },
+    onChangeCrosshairSizeDp: (Int) -> Unit = {},
+    onChangeCrosshairOpacity: (Float) -> Unit = {},
+    onNudgeCrosshairOffset: (deltaX: Int, deltaY: Int) -> Unit = { _, _ -> },
+    onResetCrosshairOffset: () -> Unit = {},
+    onSaveCustomPrivateDns: (String) -> Unit = {},
     onToggleShizukuProMode: (Boolean) -> Unit,
     onClearGameSessions: () -> Unit,
     onAddGame: (String) -> Unit,
@@ -97,38 +112,52 @@ fun FpsTurboStandaloneScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg),
-        containerColor = ObsidianBg,
-        contentWindowInsets = WindowInsets.navigationBars,
-        topBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+    LaunchedEffect(context) {
+        FloatingFpsService.ensureSyncedWithPreferences(context)
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                FloatingFpsService.ensureSyncedWithPreferences(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LiquidGlassBackdrop(modifier = modifier) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.navigationBars,
+            topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = ObsidianBg,
+                        containerColor = Color.Transparent,
                         titleContentColor = TextPrimary,
                         navigationIconContentColor = TextPrimary,
                         actionIconContentColor = TextPrimary,
                     ),
                     navigationIcon = {
-                        IconButton(
+                        GlassCircleIconButton(
                             onClick = onBack,
-                            modifier = Modifier.testTag("fps_turbo_back_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                            )
-                        }
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .testTag("fps_turbo_back_button"),
+                        )
                     },
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
                                     .background(HyperPrimaryGradient),
                                 contentAlignment = Alignment.Center,
@@ -136,7 +165,7 @@ fun FpsTurboStandaloneScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Speed,
                                     contentDescription = "FPS Turbo",
-                                    tint = Color(0xFF001B20),
+                                    tint = TextOnAccent,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -164,6 +193,7 @@ fun FpsTurboStandaloneScreen(
                         Surface(
                             modifier = Modifier
                                 .padding(end = 12.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(50))
                                 .clickable { ShortcutHelper.pinFpsTurboShortcut(context) }
                                 .testTag("fps_turbo_pin_shortcut_button"),
@@ -172,7 +202,7 @@ fun FpsTurboStandaloneScreen(
                             border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.55f)),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
@@ -183,7 +213,7 @@ fun FpsTurboStandaloneScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Add to Home",
+                                    text = "Pin",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = HyperCyan,
                                     fontWeight = FontWeight.SemiBold,
@@ -193,48 +223,55 @@ fun FpsTurboStandaloneScreen(
                         }
                     },
                 )
-                HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
-            }
-        },
-    ) { innerPadding ->
-        FpsTurboTab(
-            settings = settings,
-            permissions = permissions,
-            deviceInfo = deviceInfo,
-            isFpsServiceRunning = isFpsServiceRunning,
-            overlayNotice = fpsOverlayNotice,
-            onDismissOverlayNotice = onDismissOverlayNotice,
-            launcherApps = launcherApps,
-            onToggleAlwaysShow = onToggleAlwaysShow,
-            onToggleAutoGamesOnly = onToggleAutoGamesOnly,
-            onToggleSidebarAlwaysShow = onToggleSidebarAlwaysShow,
-            onToggleSidebarAutoGamesOnly = onToggleSidebarAutoGamesOnly,
-            onSelectPreset = onSelectPreset,
-            onPreviewOverlayAppearance = onPreviewOverlayAppearance,
-            onChangeWidthDp = onChangeWidthDp,
-            onChangeHeightDp = onChangeHeightDp,
-            onChangeScale = onChangeScale,
-            onChangeOpacity = onChangeOpacity,
-            onPreviewEdgeHandleAppearance = onPreviewEdgeHandleAppearance,
-            onChangeEdgeHandleWidthDp = onChangeEdgeHandleWidthDp,
-            onChangeEdgeHandleHeightDp = onChangeEdgeHandleHeightDp,
-            onChangeEdgeHandleOpacity = onChangeEdgeHandleOpacity,
-            onToggleLockHudPosition = onToggleLockHudPosition,
-            onSelectTelemetryRefreshMs = onSelectTelemetryRefreshMs,
-            onToggleThermalAlert = onToggleThermalAlert,
-            onSelectThermalThresholdC = onSelectThermalThresholdC,
-            onToggleLiveNetSpeed = onToggleLiveNetSpeed,
-            onToggleLivePing = onToggleLivePing,
-            onToggleCrosshair = onToggleCrosshair,
-            onToggleShizukuProMode = onToggleShizukuProMode,
-            onClearGameSessions = onClearGameSessions,
-            onAddGame = onAddGame,
-            onRemoveGame = onRemoveGame,
-            onToggleAutoFpsGame = onToggleAutoFpsGame,
-            onRefreshPermissions = onRefreshPermissions,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        )
+            },
+        ) { innerPadding ->
+            FpsTurboTab(
+                settings = settings,
+                permissions = permissions,
+                deviceInfo = deviceInfo,
+                isFpsServiceRunning = isFpsServiceRunning,
+                overlayNotice = fpsOverlayNotice,
+                onDismissOverlayNotice = onDismissOverlayNotice,
+                launcherApps = launcherApps,
+                onToggleAlwaysShow = onToggleAlwaysShow,
+                onToggleAutoGamesOnly = onToggleAutoGamesOnly,
+                onToggleSidebarAlwaysShow = onToggleSidebarAlwaysShow,
+                onToggleSidebarAutoGamesOnly = onToggleSidebarAutoGamesOnly,
+                onSelectPreset = onSelectPreset,
+                onPreviewOverlayAppearance = onPreviewOverlayAppearance,
+                onChangeWidthDp = onChangeWidthDp,
+                onChangeHeightDp = onChangeHeightDp,
+                onChangeScale = onChangeScale,
+                onChangeOpacity = onChangeOpacity,
+                onPreviewEdgeHandleAppearance = onPreviewEdgeHandleAppearance,
+                onChangeEdgeHandleWidthDp = onChangeEdgeHandleWidthDp,
+                onChangeEdgeHandleHeightDp = onChangeEdgeHandleHeightDp,
+                onChangeEdgeHandleOpacity = onChangeEdgeHandleOpacity,
+                onToggleLockHudPosition = onToggleLockHudPosition,
+                onSelectTelemetryRefreshMs = onSelectTelemetryRefreshMs,
+                onToggleThermalAlert = onToggleThermalAlert,
+                onSelectThermalThresholdC = onSelectThermalThresholdC,
+                onToggleLiveNetSpeed = onToggleLiveNetSpeed,
+                onToggleLivePing = onToggleLivePing,
+                onToggleCrosshair = onToggleCrosshair,
+                onSelectCrosshairStyle = onSelectCrosshairStyle,
+                onSelectCrosshairColor = onSelectCrosshairColor,
+                onPreviewCrosshairAppearance = onPreviewCrosshairAppearance,
+                onChangeCrosshairSizeDp = onChangeCrosshairSizeDp,
+                onChangeCrosshairOpacity = onChangeCrosshairOpacity,
+                onNudgeCrosshairOffset = onNudgeCrosshairOffset,
+                onResetCrosshairOffset = onResetCrosshairOffset,
+                onSaveCustomPrivateDns = onSaveCustomPrivateDns,
+                onToggleShizukuProMode = onToggleShizukuProMode,
+                onClearGameSessions = onClearGameSessions,
+                onAddGame = onAddGame,
+                onRemoveGame = onRemoveGame,
+                onToggleAutoFpsGame = onToggleAutoFpsGame,
+                onRefreshPermissions = onRefreshPermissions,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            )
+        }
     }
 }

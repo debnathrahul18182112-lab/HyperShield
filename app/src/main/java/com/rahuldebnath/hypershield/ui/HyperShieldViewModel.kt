@@ -9,12 +9,15 @@ import android.net.Uri
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rahuldebnath.hypershield.data.ChargingGlowMode
+import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.gameturbo.FloatingFpsService
 import com.rahuldebnath.hypershield.hardware.AuditedAppEntry
 import com.rahuldebnath.hypershield.hardware.BatteryTelemetry
+import com.rahuldebnath.hypershield.hardware.ChargingGlowOverlay
 import com.rahuldebnath.hypershield.hardware.CleanableFileItem
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
@@ -103,7 +106,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         initialValue = HyperShieldSettingsState(),
     )
 
-    val isFpsServiceRunning: StateFlow<Boolean> = FloatingFpsService.isServiceRunning
+    val isFpsServiceRunning: StateFlow<Boolean> = FloatingFpsService.isServiceRunningFlow
     val fpsOverlayNotice: StateFlow<String?> = FloatingFpsService.lastOverlayError
 
     fun clearFpsOverlayNotice() {
@@ -207,6 +210,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
             val action = intent?.action
             if (action == Intent.ACTION_POWER_DISCONNECTED) {
                 LiveChargingCapsuleManager.clear(appContext)
+                ChargingGlowOverlay.onPowerDisconnected(appContext)
             }
             val battery = HardwareTelemetry.getBatteryTelemetry(appContext)
             _batteryTelemetry.value = battery
@@ -219,6 +223,12 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                     enabled = currentSettings.liveChargingCapsuleEnabled,
                     forceUpdate = true,
                 )
+                ChargingGlowOverlay.onPowerConnected(
+                    context = appContext,
+                    battery = battery,
+                    capsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
+                    mode = currentSettings.chargingGlowMode,
+                )
             }
             SmartChargingMonitor.evaluate(
                 context = appContext,
@@ -226,6 +236,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 enabled = currentSettings.smartChargeAlarmEnabled,
                 targetPercent = currentSettings.smartChargeTargetPercent,
                 liveChargingCapsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
+                chargingGlowMode = currentSettings.chargingGlowMode,
             )
         }
     }
@@ -284,6 +295,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
             enabled = currentSettings.smartChargeAlarmEnabled,
             targetPercent = currentSettings.smartChargeTargetPercent,
             liveChargingCapsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
+            chargingGlowMode = currentSettings.chargingGlowMode,
         )
     }
 
@@ -749,6 +761,102 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun setCrosshairStyle(style: CrosshairStyle) {
+        viewModelScope.launch {
+            preferences.setCrosshairStyle(style)
+            val updated = settings.value.copy(crosshairStyle = style)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setCrosshairColor(colorInt: Int) {
+        viewModelScope.launch {
+            preferences.setCrosshairColor(colorInt)
+            val updated = settings.value.copy(crosshairColor = colorInt)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setCrosshairSizeDp(sizeDp: Int) {
+        val clamped = sizeDp.coerceIn(
+            HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+            HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+        )
+        viewModelScope.launch {
+            preferences.setCrosshairSizeDp(clamped)
+            val updated = settings.value.copy(crosshairSizeDp = clamped)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setCrosshairOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(
+            HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+            HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+        )
+        viewModelScope.launch {
+            preferences.setCrosshairOpacity(clamped)
+            val updated = settings.value.copy(crosshairOpacity = clamped)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun previewCrosshairAppearance(
+        sizeDp: Int,
+        opacity: Float,
+    ) {
+        val current = settings.value
+        if (!current.hasAnyOverlayEnabled) return
+        val preview = current.copy(
+            crosshairSizeDp = sizeDp.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_SIZE_DP,
+                HyperShieldSettingsState.MAX_CROSSHAIR_SIZE_DP,
+            ),
+            crosshairOpacity = opacity.coerceIn(
+                HyperShieldSettingsState.MIN_CROSSHAIR_OPACITY,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OPACITY,
+            ),
+        )
+        FloatingFpsService.syncWithSettings(appContext, preview)
+    }
+
+    fun nudgeCrosshairOffset(deltaX: Int, deltaY: Int) {
+        viewModelScope.launch {
+            val current = settings.value
+            val nextX = (current.crosshairOffsetX + deltaX).coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+            val nextY = (current.crosshairOffsetY + deltaY).coerceIn(
+                -HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+                HyperShieldSettingsState.MAX_CROSSHAIR_OFFSET_PX,
+            )
+            preferences.setCrosshairOffset(nextX, nextY)
+            val updated = current.copy(crosshairOffsetX = nextX, crosshairOffsetY = nextY)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun resetCrosshairOffset() {
+        viewModelScope.launch {
+            preferences.setCrosshairOffset(0, 0)
+            val updated = settings.value.copy(crosshairOffsetX = 0, crosshairOffsetY = 0)
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
     fun setShizukuProMode(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setShizukuProMode(enabled)
@@ -786,6 +894,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 enabled = enabled,
                 targetPercent = updated.smartChargeTargetPercent,
                 liveChargingCapsuleEnabled = updated.liveChargingCapsuleEnabled,
+                chargingGlowMode = updated.chargingGlowMode,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
@@ -808,6 +917,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 enabled = updated.smartChargeAlarmEnabled,
                 targetPercent = valid,
                 liveChargingCapsuleEnabled = updated.liveChargingCapsuleEnabled,
+                chargingGlowMode = updated.chargingGlowMode,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
@@ -829,6 +939,28 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
             } else {
                 LiveChargingCapsuleManager.clear(appContext)
             }
+            ChargingGlowOverlay.onModeChanged(
+                context = appContext,
+                battery = _batteryTelemetry.value,
+                capsuleEnabled = enabled,
+                mode = updated.chargingGlowMode,
+            )
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun setChargingGlowMode(mode: ChargingGlowMode) {
+        viewModelScope.launch {
+            preferences.setChargingGlowMode(mode)
+            val updated = settings.value.copy(chargingGlowMode = mode)
+            ChargingGlowOverlay.onModeChanged(
+                context = appContext,
+                battery = _batteryTelemetry.value,
+                capsuleEnabled = updated.liveChargingCapsuleEnabled,
+                mode = mode,
+            )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
@@ -837,6 +969,9 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     fun previewLiveChargingCapsule(): Boolean =
         LiveChargingCapsuleManager.showPreview(appContext, _batteryTelemetry.value)
+
+    fun testChargingGlow(): Boolean =
+        ChargingGlowOverlay.showTestGlow(appContext, _batteryTelemetry.value)
 
     fun addSelectedGame(packageName: String) {
         viewModelScope.launch {

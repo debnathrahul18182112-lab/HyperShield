@@ -7,11 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,7 +37,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,20 +61,21 @@ import com.rahuldebnath.hypershield.hardware.CleanableFileItem
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.StorageTelemetry
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
+import com.rahuldebnath.hypershield.ui.components.GlassCircleIconButton
 import com.rahuldebnath.hypershield.ui.components.HyperFilterPill
 import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
 import com.rahuldebnath.hypershield.ui.components.HyperGradientProgressBar
-import com.rahuldebnath.hypershield.ui.components.ObsidianCard
+import com.rahuldebnath.hypershield.ui.components.LiquidGlassCard
 import com.rahuldebnath.hypershield.ui.components.ObsidianInnerSurface
 import com.rahuldebnath.hypershield.ui.components.StatusPill
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
-import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
 import com.rahuldebnath.hypershield.ui.theme.ObsidianCard as ObsidianCardColor
 import com.rahuldebnath.hypershield.ui.theme.ObsidianCardElevated
+import com.rahuldebnath.hypershield.ui.theme.TextOnAccent
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 import kotlin.math.roundToInt
@@ -173,13 +172,17 @@ fun CleanerScreen(
                             onDeleteLegacy(uris)
                         }
                     },
+                    modifier = Modifier.heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = HyperRed, contentColor = Color.White),
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) {
+                TextButton(
+                    onClick = { showConfirmDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text("Cancel", color = TextSecondary)
                 }
             },
@@ -187,15 +190,16 @@ fun CleanerScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Internal Storage (StatFs) Header Card matching video
+        // Internal Storage (StatFs) Header Glass Card
         item {
-            ObsidianCard(contentPadding = 18.dp) {
+            LiquidGlassCard(
+                accentGlowColor = HyperCyan,
+                contentPadding = 18.dp,
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -244,7 +248,8 @@ fun CleanerScreen(
 
                 ObsidianInnerSurface(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable { SystemSettingsNavigator.openInternalStorageSettings(context) }
                         .testTag("open_system_storage_button"),
                     contentPaddingHorizontal = 14.dp,
@@ -277,15 +282,15 @@ fun CleanerScreen(
         if (!statusMessage.isNullOrBlank()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = HyperEmerald.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, HyperEmerald.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, HyperEmerald.copy(alpha = 0.42f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -295,7 +300,10 @@ fun CleanerScreen(
                             color = HyperEmerald,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = onClearMessage) {
+                        TextButton(
+                            onClick = onClearMessage,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text("Dismiss", color = HyperEmerald)
                         }
                     }
@@ -325,29 +333,23 @@ fun CleanerScreen(
                         )
                     }
                 }
-                IconButton(
+                GlassCircleIconButton(
                     onClick = {
                         selectedIds = emptySet()
                         onRefreshScan()
                     },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("refresh_cleaner_scan"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh scan",
-                        tint = HyperCyan,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh scan",
+                    iconTint = HyperCyan,
+                    modifier = Modifier.testTag("refresh_cleaner_scan"),
+                )
             }
         }
 
         // File List or Empty / Loading State
         if (isScanning) {
             item {
-                ObsidianCard {
+                LiquidGlassCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
@@ -369,7 +371,7 @@ fun CleanerScreen(
             }
         } else if (filteredFiles.isEmpty()) {
             item {
-                ObsidianCard {
+                LiquidGlassCard {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -424,7 +426,7 @@ fun CleanerScreen(
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Clean Selected",
-                        tint = Color(0xFF001B20),
+                        tint = TextOnAccent,
                         modifier = Modifier.size(19.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -435,7 +437,7 @@ fun CleanerScreen(
                             "Select Files to Clean"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFF001B20),
+                        color = TextOnAccent,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -453,11 +455,11 @@ private fun CleanableFileRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onToggle),
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) HyperCyan.copy(alpha = 0.08f) else ObsidianCardColor,
-        border = BorderStroke(1.dp, if (selected) HyperCyan.copy(alpha = 0.5f) else ObsidianBorder),
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) HyperCyan.copy(alpha = 0.12f) else ObsidianCardColor,
+        border = BorderStroke(1.dp, if (selected) HyperCyan.copy(alpha = 0.55f) else ObsidianBorder),
     ) {
         Row(
             modifier = Modifier
@@ -472,7 +474,7 @@ private fun CleanableFileRow(
                 colors = CheckboxDefaults.colors(
                     checkedColor = HyperCyan,
                     uncheckedColor = TextSecondary,
-                    checkmarkColor = Color(0xFF001B20),
+                    checkmarkColor = TextOnAccent,
                 ),
             )
             Column(modifier = Modifier.weight(1f)) {

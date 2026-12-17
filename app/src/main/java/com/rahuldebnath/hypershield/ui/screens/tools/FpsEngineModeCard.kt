@@ -220,25 +220,25 @@ fun FpsEngineModeCard(
                 if (shizukuStatus == ShizukuStatus.PERMISSION_NEEDED) {
                     Surface(
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 ShizukuFpsProvider.requestPermission()
                                 shizukuStatus = ShizukuFpsProvider.getStatus(context)
                             }
                             .testTag("fps_grant_shizuku_button"),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = HyperCyan,
                         border = BorderStroke(1.dp, HyperCyan),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "Grant Shizuku",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF001B20),
+                                color = Color(0xFF041620),
                                 fontWeight = FontWeight.Bold,
                             )
                         }

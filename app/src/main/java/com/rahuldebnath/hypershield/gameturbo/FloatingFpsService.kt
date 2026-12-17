@@ -1,8 +1,13 @@
 package com.rahuldebnath.hypershield.gameturbo
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.AlarmManager
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -44,6 +49,9 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -51,11 +59,13 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.rahuldebnath.hypershield.data.ChargingGlowMode
 import com.rahuldebnath.hypershield.data.CrosshairStyle
 import com.rahuldebnath.hypershield.data.FpsOverlayPreset
 import com.rahuldebnath.hypershield.data.GameSessionRecord
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
+import com.rahuldebnath.hypershield.hardware.ChargingGlowOverlay
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.LiveCapsuleSupport
 import com.rahuldebnath.hypershield.hardware.LiveChargingCapsuleManager
@@ -63,6 +73,7 @@ import com.rahuldebnath.hypershield.hardware.SmartChargingMonitor
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -141,6 +152,7 @@ class FloatingFpsService : Service() {
     private var smartChargeAlarmEnabled: Boolean = false
     private var smartChargeTargetPercent: Int = HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
     private var liveChargingCapsuleEnabled: Boolean = true
+    private var chargingGlowMode: ChargingGlowMode = ChargingGlowMode.BURST
     private var autoGamePackages: Set<String> = emptySet()
     private var customPrivateDns: String = ""
 
@@ -151,7 +163,13 @@ class FloatingFpsService : Service() {
     private var isChoreographerActive = false
     private var isDisplayListenerRegistered = false
     private var isOverlayAdded = false
+    private var isPillVisibleTarget = false
     private var isThermalAlertActive = false
+    private var prevDisplayedFps = 0
+    private var pillVisibilityAnimator: ValueAnimator? = null
+    private var pillSizeAnimator: ValueAnimator? = null
+    private var pillSnapAnimator: ValueAnimator? = null
+    private var rimGlowAnimator: ValueAnimator? = null
     private var lastThermalVibrationElapsedMs: Long = 0L
     private var lastTrafficRxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
     private var lastTrafficTxBytes: Long = TrafficStats.UNSUPPORTED.toLong()
@@ -678,9 +696,10 @@ class FloatingFpsService : Service() {
                 }
             },
         )
+        cancelTapToResumeNotification(this)
         ensureNotificationChannel()
-        startForegroundNotif()
-        _isServiceRunning.value = true
+        val foregroundStarted = startForegroundNotif()
+        setServiceRunning(foregroundStarted)
 
         // Preload persisted settings immediately from DataStore so OS restarts never lose state
         reloadJob = serviceScope.launch {
@@ -692,9 +711,12 @@ class FloatingFpsService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            setServiceRunning(false)
             stopSelf()
             return START_NOT_STICKY
         }
+
+        setServiceRunning(true)
 
         // Fast path for live UI slider / toggle updates once initial DataStore state is already loaded
         if (intent != null && intent.action == ACTION_UPDATE && hasLoadedInitialState) {
@@ -888,8 +910,12 @@ class FloatingFpsService : Service() {
             val nextCapsuleEnabled = intent.getBooleanExtra(EXTRA_LIVE_CAPSULE_ENABLED, liveChargingCapsuleEnabled)
             if (liveChargingCapsuleEnabled && !nextCapsuleEnabled) {
                 LiveChargingCapsuleManager.clear(this)
+                ChargingGlowOverlay.clear(this)
             }
             liveChargingCapsuleEnabled = nextCapsuleEnabled
+        }
+        intent.getStringExtra(EXTRA_CHARGING_GLOW_MODE)?.let {
+            chargingGlowMode = ChargingGlowMode.fromId(it)
         }
         if (intent.hasExtra(EXTRA_CUSTOM_PRIVATE_DNS)) {
             customPrivateDns = intent.getStringExtra(EXTRA_CUSTOM_PRIVATE_DNS)?.trim().orEmpty()
@@ -904,7 +930,7 @@ class FloatingFpsService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (hasAnyOverlayEnabled()) {
+        if (!hasLoadedInitialState || hasAnyOverlayEnabled()) {
             scheduleRestartBroadcast()
         }
     }
@@ -921,6 +947,7 @@ class FloatingFpsService : Service() {
         stopPingPolling()
         stopShizukuPolling()
         detachCrosshairOverlay()
+        cancelOverlayAnimators()
         reloadJob?.cancel()
         serviceScope.cancel()
         stopFrameTracking()
@@ -939,7 +966,7 @@ class FloatingFpsService : Service() {
             isOverlayAdded = false
         }
         clearOverlayViews()
-        _isServiceRunning.value = false
+        setServiceRunning(false)
         super.onDestroy()
     }
 
@@ -1025,6 +1052,7 @@ class FloatingFpsService : Service() {
         smartChargeAlarmEnabled = state.smartChargeAlarmEnabled
         smartChargeTargetPercent = state.smartChargeTargetPercent
         liveChargingCapsuleEnabled = state.liveChargingCapsuleEnabled
+        chargingGlowMode = state.chargingGlowMode
         autoGamePackages = state.autoFpsGamePackages
         customPrivateDns = state.customPrivateDns
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
@@ -1130,8 +1158,8 @@ class FloatingFpsService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startForegroundNotif() {
-        try {
+    private fun startForegroundNotif(): Boolean {
+        return try {
             val notif = buildNotification()
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -1140,15 +1168,24 @@ class FloatingFpsService : Service() {
             }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notif, serviceType)
             _lastOverlayError.value = null
+            true
         } catch (_: SecurityException) {
+            setServiceRunning(false)
             _lastOverlayError.value = "Notification or foreground permission missing — enable notifications for HyperShield."
             stopSelf()
-        } catch (_: IllegalStateException) {
-            _lastOverlayError.value = "Android blocked starting the floating HUD in the background. Open HyperShield to start it."
+            false
+        } catch (e: Exception) {
+            setServiceRunning(false)
+            val isFgsBlocked = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) ||
+                e is IllegalStateException
+            if (isFgsBlocked) {
+                postTapToResumeNotification(applicationContext)
+                _lastOverlayError.value = "Android blocked starting the floating HUD in the background. Open HyperShield to start it."
+            } else {
+                _lastOverlayError.value = "Unable to start Floating FPS HUD service right now."
+            }
             stopSelf()
-        } catch (_: Exception) {
-            _lastOverlayError.value = "Unable to start Floating FPS HUD service right now."
-            stopSelf()
+            false
         }
     }
 
@@ -1215,13 +1252,18 @@ class FloatingFpsService : Service() {
      * - Middle:  Live FpsSparklineView graph (Medium & Large).
      * - Footer:  "Display • 120Hz" on left + live Net Speed ("↓ 142 KB/s") on right.
      */
-    private fun createOverlayView() {
-        val bg = GradientDrawable().apply {
+    private fun createGlassPillBackground(borderColor: Int = COLOR_BORDER_NORMAL): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(COLOR_OVERLAY_BG_TOP, COLOR_OVERLAY_BG_BOTTOM),
+        ).apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(18f).toFloat()
-            setColor(COLOR_OVERLAY_BG)
-            setStroke(dpToPx(1.4f), COLOR_BORDER_NORMAL)
+            cornerRadius = dpToPx(20f).toFloat()
+            setStroke(dpToPx(1.2f), borderColor)
         }
+
+    private fun createOverlayView() {
+        val bg = createGlassPillBackground(COLOR_BORDER_NORMAL)
         overlayBackground = bg
 
         val root = LinearLayout(this).apply {
@@ -1231,7 +1273,11 @@ class FloatingFpsService : Service() {
             clipToPadding = true
             isClickable = true
             background = bg
-            alpha = activeOpacity
+            alpha = 0f
+            scaleX = 0.90f
+            scaleY = 0.90f
+            visibility = View.GONE
+            elevation = dpToPx(6f).toFloat()
         }
 
         // Top Row: [ Big FPS + "FPS" ]  <--->  [ 8.3 ms / 34.2°C ]
@@ -1479,26 +1525,35 @@ class FloatingFpsService : Service() {
             private var initialY = 0
             private var initialTouchX = 0f
             private var initialTouchY = 0f
+            private var moved = false
+            private val touchSlopPx = dpToPx(6f)
 
             override fun onTouch(v: View, event: MotionEvent): Boolean {
                 if (lockHudPosition) return false
                 val lp = layoutParams ?: return false
                 return when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
+                        pillSnapAnimator?.cancel()
                         initialX = lp.x
                         initialY = lp.y
                         initialTouchX = event.rawX
                         initialTouchY = event.rawY
+                        moved = false
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - initialTouchX
+                        val dy = event.rawY - initialTouchY
+                        if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
+                            moved = true
+                        }
                         val (curScreenW, curScreenH) = getScreenBounds()
                         val boxW = lp.width.takeIf { it > 0 } ?: root.width
                         val boxH = lp.height.takeIf { it > 0 } ?: root.height
                         val maxX = (curScreenW - boxW).coerceAtLeast(0)
                         val maxY = (curScreenH - boxH).coerceAtLeast(0)
-                        lp.x = (initialX + (event.rawX - initialTouchX).roundToInt()).coerceIn(0, maxX)
-                        lp.y = (initialY + (event.rawY - initialTouchY).roundToInt()).coerceIn(0, maxY)
+                        lp.x = (initialX + dx.roundToInt()).coerceIn(0, maxX)
+                        lp.y = (initialY + dy.roundToInt()).coerceIn(0, maxY)
                         if (isOverlayAdded) {
                             try {
                                 windowManager.updateViewLayout(root, lp)
@@ -1509,7 +1564,11 @@ class FloatingFpsService : Service() {
                         true
                     }
                     MotionEvent.ACTION_UP -> {
-                        v.performClick()
+                        if (moved) {
+                            snapPillToNearestHorizontalEdge(root, lp)
+                        } else {
+                            v.performClick()
+                        }
                         true
                     }
                     else -> false
@@ -1588,18 +1647,18 @@ class FloatingFpsService : Service() {
         val footerL = footerLeftView ?: return
         val footerR = footerRightView ?: return
 
-        val bg = overlayBackground ?: GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(18f).toFloat()
-            setColor(COLOR_OVERLAY_BG)
-            setStroke(dpToPx(1.4f), COLOR_BORDER_NORMAL)
-        }.also { overlayBackground = it }
+        val bg = overlayBackground ?: createGlassPillBackground(COLOR_BORDER_NORMAL)
+            .also { overlayBackground = it }
 
-        bg.setStroke(dpToPx(1.4f), if (isThermalAlertActive) COLOR_RED else COLOR_BORDER_NORMAL)
+        if (rimGlowAnimator?.isRunning != true) {
+            bg.setStroke(dpToPx(1.2f), if (isThermalAlertActive) COLOR_RED else COLOR_BORDER_NORMAL)
+        }
         if (root.background !== bg) {
             root.background = bg
         }
-        root.alpha = activeOpacity
+        if (isPillVisibleTarget && pillVisibilityAnimator?.isRunning != true) {
+            root.alpha = activeOpacity
+        }
         root.isClickable = !lockHudPosition
 
         val padH = dpToPx(12f)
@@ -1690,13 +1749,54 @@ class FloatingFpsService : Service() {
         if (isOverlayAdded) {
             layoutParams?.let { lp ->
                 val (screenW, screenH) = getScreenBounds()
-                lp.width = targetWidthPx
-                lp.height = finalHeightPx
                 lp.flags = if (lockHudPosition) {
                     lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 } else {
                     lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                 }
+                val startW = lp.width.takeIf { it > 0 } ?: targetWidthPx
+                val startH = lp.height.takeIf { it > 0 } ?: finalHeightPx
+                val bigResizeDelta = abs(startW - targetWidthPx) > dpToPx(8f) ||
+                    abs(startH - finalHeightPx) > dpToPx(8f)
+
+                if (bigResizeDelta && root.visibility == View.VISIBLE) {
+                    animatePillResize(root, lp, startW, targetWidthPx, startH, finalHeightPx)
+                } else {
+                    pillSizeAnimator?.cancel()
+                    lp.width = targetWidthPx
+                    lp.height = finalHeightPx
+                    val maxX = (screenW - lp.width).coerceAtLeast(0)
+                    val maxY = (screenH - lp.height).coerceAtLeast(0)
+                    lp.x = lp.x.coerceIn(0, maxX)
+                    lp.y = lp.y.coerceIn(0, maxY)
+                    try {
+                        windowManager.updateViewLayout(root, lp)
+                    } catch (_: Exception) {
+                        // View not attached yet
+                    }
+                }
+            }
+        }
+    }
+
+    private fun animatePillResize(
+        root: LinearLayout,
+        lp: WindowManager.LayoutParams,
+        fromW: Int,
+        toW: Int,
+        fromH: Int,
+        toH: Int,
+    ) {
+        pillSizeAnimator?.cancel()
+        pillSizeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260L
+            interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+            addUpdateListener { anim ->
+                if (!isOverlayAdded) return@addUpdateListener
+                val f = anim.animatedValue as Float
+                val (screenW, screenH) = getScreenBounds()
+                lp.width = (fromW + ((toW - fromW) * f)).roundToInt().coerceAtLeast(dpToPx(96f))
+                lp.height = (fromH + ((toH - fromH) * f)).roundToInt().coerceAtLeast(dpToPx(44f))
                 val maxX = (screenW - lp.width).coerceAtLeast(0)
                 val maxY = (screenH - lp.height).coerceAtLeast(0)
                 lp.x = lp.x.coerceIn(0, maxX)
@@ -1704,10 +1804,127 @@ class FloatingFpsService : Service() {
                 try {
                     windowManager.updateViewLayout(root, lp)
                 } catch (_: Exception) {
-                    // View not attached yet
+                    // View detached
                 }
             }
+            start()
         }
+    }
+
+    private fun snapPillToNearestHorizontalEdge(root: LinearLayout, lp: WindowManager.LayoutParams) {
+        if (!isOverlayAdded) return
+        val (screenW, _) = getScreenBounds()
+        val boxW = lp.width.takeIf { it > 0 } ?: root.width.takeIf { it > 0 } ?: dpToPx(activeWidthDp.toFloat())
+        val marginPx = dpToPx(12f)
+        val maxX = (screenW - boxW).coerceAtLeast(0)
+        val leftX = marginPx.coerceIn(0, maxX)
+        val rightX = (screenW - boxW - marginPx).coerceIn(0, maxX)
+        val pillCenterX = lp.x + (boxW / 2f)
+        val targetX = if (pillCenterX <= screenW * 0.5f) leftX else rightX
+
+        if (abs(lp.x - targetX) <= dpToPx(4f)) return
+
+        pillSnapAnimator?.cancel()
+        val startX = lp.x
+        pillSnapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 280L
+            interpolator = OvershootInterpolator(1.12f)
+            addUpdateListener { anim ->
+                if (!isOverlayAdded) return@addUpdateListener
+                val f = anim.animatedValue as Float
+                lp.x = (startX + ((targetX - startX) * f)).roundToInt().coerceIn(0, maxX)
+                try {
+                    windowManager.updateViewLayout(root, lp)
+                } catch (_: Exception) {
+                    // Detached
+                }
+            }
+            start()
+        }
+    }
+
+    private fun setPillAnimatedVisible(show: Boolean) {
+        val root = overlayRoot ?: return
+        if (isPillVisibleTarget == show) return
+        isPillVisibleTarget = show
+        pillVisibilityAnimator?.cancel()
+
+        if (show) {
+            if (root.visibility != View.VISIBLE) {
+                root.alpha = 0f
+                root.scaleX = 0.90f
+                root.scaleY = 0.90f
+                root.visibility = View.VISIBLE
+            }
+            val startAlpha = root.alpha
+            val startScale = root.scaleX
+            pillVisibilityAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 250L
+                interpolator = OvershootInterpolator(1.08f)
+                addUpdateListener { anim ->
+                    val f = anim.animatedValue as Float
+                    root.alpha = (startAlpha + ((activeOpacity - startAlpha) * f)).coerceIn(0f, 1f)
+                    val s = startScale + ((1f - startScale) * f)
+                    root.scaleX = s
+                    root.scaleY = s
+                }
+                start()
+            }
+        } else {
+            if (root.visibility != View.VISIBLE) {
+                root.visibility = View.GONE
+                sparklineView?.clearSamples()
+                return
+            }
+            val startAlpha = root.alpha
+            val startScale = root.scaleX
+            pillVisibilityAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 180L
+                interpolator = AccelerateInterpolator()
+                addUpdateListener { anim ->
+                    val f = anim.animatedValue as Float
+                    root.alpha = (startAlpha * (1f - f)).coerceIn(0f, 1f)
+                    val s = startScale + ((0.90f - startScale) * f)
+                    root.scaleX = s
+                    root.scaleY = s
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (!isPillVisibleTarget) {
+                            root.visibility = View.GONE
+                            sparklineView?.clearSamples()
+                        }
+                    }
+                })
+                start()
+            }
+        }
+    }
+
+    private fun triggerRimGlowPulse(targetGlowColor: Int) {
+        val bg = overlayBackground ?: return
+        if (!isPillVisibleTarget) return
+        rimGlowAnimator?.cancel()
+        val baseColor = if (isThermalAlertActive) COLOR_RED else COLOR_BORDER_NORMAL
+        rimGlowAnimator = ValueAnimator.ofObject(ArgbEvaluator(), targetGlowColor, baseColor).apply {
+            duration = 650L
+            interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+            addUpdateListener { anim ->
+                bg.setStroke(dpToPx(1.3f), anim.animatedValue as Int)
+            }
+            start()
+        }
+    }
+
+    private fun cancelOverlayAnimators() {
+        pillVisibilityAnimator?.cancel()
+        pillVisibilityAnimator = null
+        pillSizeAnimator?.cancel()
+        pillSizeAnimator = null
+        pillSnapAnimator?.cancel()
+        pillSnapAnimator = null
+        rimGlowAnimator?.cancel()
+        rimGlowAnimator = null
     }
 
     private fun evaluateOverlayVisibility() {
@@ -1718,15 +1935,7 @@ class FloatingFpsService : Service() {
         val showFpsPill = isFpsPillCurrentlyVisible()
         val showEdgeHandle = sidebarAlwaysShow || (sidebarAutoGamesOnly && activeSelectedGamePkg != null)
 
-        overlayRoot?.let { root ->
-            val targetVisibility = if (showFpsPill) View.VISIBLE else View.GONE
-            if (root.visibility != targetVisibility) {
-                root.visibility = targetVisibility
-            }
-        }
-        if (!showFpsPill) {
-            sparklineView?.clearSamples()
-        }
+        setPillAnimatedVisible(showFpsPill)
 
         hudSidebarController?.setVisible(showEdgeHandle)
         updateCrosshairWindow()
@@ -2269,13 +2478,25 @@ class FloatingFpsService : Service() {
 
         recordSessionSampleIfActive(clampedFps, tempC, hasValidSample)
 
+        val sharpDrop = hasValidSample &&
+            prevDisplayedFps >= 45 &&
+            clampedFps > 0 &&
+            clampedFps < 40 &&
+            clampedFps < (prevDisplayedFps * 0.65f)
+        if (hasValidSample && clampedFps > 0) {
+            prevDisplayedFps = clampedFps
+        }
+
         val thermalTriggered = thermalAlertEnabled && tempC >= thermalAlertThresholdC.toFloat()
         if (thermalTriggered != isThermalAlertActive) {
             isThermalAlertActive = thermalTriggered
-            overlayBackground?.setStroke(
-                dpToPx(1.4f),
-                if (thermalTriggered) COLOR_RED else COLOR_BORDER_NORMAL,
-            )
+            if (thermalTriggered) {
+                triggerRimGlowPulse(COLOR_CORAL_RED)
+            } else {
+                overlayBackground?.setStroke(dpToPx(1.2f), COLOR_BORDER_NORMAL)
+            }
+        } else if (sharpDrop) {
+            triggerRimGlowPulse(COLOR_AMBER)
         }
         if (thermalTriggered) {
             val nowElapsed = SystemClock.elapsedRealtime()
@@ -2514,6 +2735,7 @@ class FloatingFpsService : Service() {
                 enabled = smartChargeAlarmEnabled,
                 targetPercent = smartChargeTargetPercent,
                 liveChargingCapsuleEnabled = liveChargingCapsuleEnabled,
+                chargingGlowMode = chargingGlowMode,
             )
             latestBatteryTempC = battery.temperatureC
             latestPowerWatts = if (battery.livePowerWatts in 0.05f..200f) battery.livePowerWatts else Float.NaN
@@ -2744,6 +2966,7 @@ class FloatingFpsService : Service() {
     companion object {
         private const val CHANNEL_ID = "hypershield_fps_hud_channel"
         private const val NOTIFICATION_ID = 1042
+        private const val RESUME_NOTIFICATION_ID = 109
         private const val SESSION_CHANNEL_ID = "hypershield_game_session_channel"
         private const val SESSION_SUMMARY_NOTIFICATION_ID = 2050
         private const val SESSION_SAMPLE_INTERVAL_MS = 2_000L
@@ -2796,43 +3019,144 @@ class FloatingFpsService : Service() {
         const val EXTRA_SMART_CHARGE_ENABLED = "extra_smart_charge_enabled"
         const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
         const val EXTRA_LIVE_CAPSULE_ENABLED = "extra_live_capsule_enabled"
+        const val EXTRA_CHARGING_GLOW_MODE = "extra_charging_glow_mode"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
         const val EXTRA_CUSTOM_PRIVATE_DNS = "extra_custom_private_dns"
 
-        private val COLOR_OVERLAY_BG = Color.parseColor("#EA060A12")
-        private val COLOR_EMERALD = Color.parseColor("#10B981")
+        private val COLOR_OVERLAY_BG_TOP = Color.parseColor("#E3131E3E")
+        private val COLOR_OVERLAY_BG_BOTTOM = Color.parseColor("#D9080E22")
+        private val COLOR_EMERALD = Color.parseColor("#2CE5C6")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
         private val COLOR_TEMP_GOLD = Color.parseColor("#FBBF24")
-        private val COLOR_FRAME_CYAN = Color.parseColor("#22D3EE")
+        private val COLOR_FRAME_CYAN = Color.parseColor("#2CE5C6")
         private val COLOR_TEXT_MUTED = Color.parseColor("#94A3B8")
         private val COLOR_RED = Color.parseColor("#EF4444")
         private val COLOR_CORAL_RED = Color.parseColor("#FF5C5C")
-        private val COLOR_BORDER_NORMAL = Color.parseColor("#8000E5FF")
+        private val COLOR_BORDER_NORMAL = Color.parseColor("#42FFFFFF")
 
-        private val _isServiceRunning = MutableStateFlow(false)
-        val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
+        val isServiceRunning = AtomicBoolean(false)
+
+        private val _isServiceRunningFlow = MutableStateFlow(false)
+        val isServiceRunningFlow: StateFlow<Boolean> = _isServiceRunningFlow.asStateFlow()
 
         private val _lastOverlayError = MutableStateFlow<String?>(null)
         val lastOverlayError: StateFlow<String?> = _lastOverlayError.asStateFlow()
+
+        private val companionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val isEnsureSyncInFlight = AtomicBoolean(false)
+
+        private fun setServiceRunning(running: Boolean) {
+            isServiceRunning.set(running)
+            _isServiceRunningFlow.value = running
+        }
 
         fun clearOverlayError() {
             _lastOverlayError.value = null
         }
 
-        fun syncWithSettings(context: Context, state: HyperShieldSettingsState) {
-            if (!state.hasAnyOverlayEnabled) {
-                _lastOverlayError.value = null
-                stop(context)
-                return
-            }
+        fun ensureSyncedWithPreferences(context: Context) {
+            val appContext = context.applicationContext
+            if (!Settings.canDrawOverlays(appContext)) return
+            if (isServiceRunning.get()) return
+            if (!isEnsureSyncInFlight.compareAndSet(false, true)) return
 
-            if (!HardwareTelemetry.hasOverlayPermission(context)) {
-                _lastOverlayError.value = "Grant 'Display over other apps' permission to enable the Floating HUD & Edge Sidebar."
-                stop(context)
-                return
+            companionScope.launch {
+                try {
+                    val state = HyperShieldPreferences(appContext).readSnapshot()
+                    if (state.hasAnyOverlayEnabled &&
+                        Settings.canDrawOverlays(appContext) &&
+                        !isServiceRunning.get()
+                    ) {
+                        withContext(Dispatchers.Main) {
+                            syncWithSettings(appContext, state)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Safely ignore transient DataStore read errors
+                } finally {
+                    isEnsureSyncInFlight.set(false)
+                }
             }
+        }
 
-            val intent = Intent(context, FloatingFpsService::class.java).apply {
+        fun startFromBootOrBackground(context: Context, state: HyperShieldSettingsState) {
+            val appContext = context.applicationContext
+            if (!state.hasAnyOverlayEnabled || !Settings.canDrawOverlays(appContext)) return
+            val intent = buildUpdateIntent(appContext, state)
+            try {
+                ContextCompat.startForegroundService(appContext, intent)
+                cancelTapToResumeNotification(appContext)
+            } catch (e: Exception) {
+                val fgsBlocked = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) ||
+                    e is IllegalStateException ||
+                    e is SecurityException
+                if (fgsBlocked) {
+                    setServiceRunning(false)
+                    postTapToResumeNotification(appContext)
+                }
+            }
+        }
+
+        fun postTapToResumeNotification(context: Context) {
+            val appContext = context.applicationContext
+            try {
+                val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        appContext.getString(R.string.fps_service_channel_name),
+                        NotificationManager.IMPORTANCE_LOW,
+                    ).apply {
+                        description = appContext.getString(R.string.fps_service_channel_desc)
+                        setShowBadge(false)
+                        setSound(null, null)
+                        enableVibration(false)
+                    }
+                    nm.createNotificationChannel(channel)
+                }
+
+                val openIntent = Intent(appContext, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val openPending = PendingIntent.getActivity(
+                    appContext,
+                    109,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+
+                val notif = NotificationCompat.Builder(appContext, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_shield)
+                    .setContentTitle(appContext.getString(R.string.hud_resume_notification_title))
+                    .setContentText(appContext.getString(R.string.hud_resume_notification_text))
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setSilent(true)
+                    .setOnlyAlertOnce(true)
+                    .setAutoCancel(true)
+                    .setContentIntent(openPending)
+                    .build()
+
+                nm.notify(RESUME_NOTIFICATION_ID, notif)
+            } catch (_: SecurityException) {
+                // POST_NOTIFICATIONS not granted
+            } catch (_: Exception) {
+                // Ignore notification post error
+            }
+        }
+
+        fun cancelTapToResumeNotification(context: Context) {
+            try {
+                val nm = context.applicationContext
+                    .getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(RESUME_NOTIFICATION_ID)
+            } catch (_: Exception) {
+                // Ignore cancellation error
+            }
+        }
+
+        private fun buildUpdateIntent(context: Context, state: HyperShieldSettingsState): Intent =
+            Intent(context, FloatingFpsService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_ALWAYS_SHOW, state.fpsAlwaysShow)
                 putExtra(EXTRA_AUTO_GAMES_ONLY, state.fpsAutoGamesOnly)
@@ -2863,14 +3187,31 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_SMART_CHARGE_ENABLED, state.smartChargeAlarmEnabled)
                 putExtra(EXTRA_SMART_CHARGE_TARGET, state.smartChargeTargetPercent)
                 putExtra(EXTRA_LIVE_CAPSULE_ENABLED, state.liveChargingCapsuleEnabled)
+                putExtra(EXTRA_CHARGING_GLOW_MODE, state.chargingGlowMode.id)
                 putStringArrayListExtra(
                     EXTRA_AUTO_GAME_PACKAGES,
                     ArrayList(state.autoFpsGamePackages),
                 )
                 putExtra(EXTRA_CUSTOM_PRIVATE_DNS, state.customPrivateDns)
             }
+
+        fun syncWithSettings(context: Context, state: HyperShieldSettingsState) {
+            if (!state.hasAnyOverlayEnabled) {
+                _lastOverlayError.value = null
+                cancelTapToResumeNotification(context)
+                stop(context)
+                return
+            }
+
+            if (!HardwareTelemetry.hasOverlayPermission(context)) {
+                _lastOverlayError.value = "Grant 'Display over other apps' permission to enable the Floating HUD & Edge Sidebar."
+                stop(context)
+                return
+            }
+
+            val intent = buildUpdateIntent(context, state)
             try {
-                if (_isServiceRunning.value) {
+                if (isServiceRunning.get()) {
                     try {
                         context.startService(intent)
                     } catch (_: IllegalStateException) {
@@ -2879,21 +3220,26 @@ class FloatingFpsService : Service() {
                 } else {
                     ContextCompat.startForegroundService(context, intent)
                 }
+                cancelTapToResumeNotification(context)
                 _lastOverlayError.value = null
             } catch (_: SecurityException) {
-                _isServiceRunning.value = false
+                setServiceRunning(false)
                 _lastOverlayError.value = "Permission required: allow Display over other apps and Notifications in Settings."
-            } catch (_: IllegalStateException) {
-                _isServiceRunning.value = false
-                _lastOverlayError.value = "Android restricted starting the FPS HUD from the background. Toggle it again from inside HyperShield."
-            } catch (_: Exception) {
-                _isServiceRunning.value = false
-                _lastOverlayError.value = "Unable to start Floating FPS HUD service."
+            } catch (e: Exception) {
+                setServiceRunning(false)
+                val fgsBlocked = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) ||
+                    e is IllegalStateException
+                if (fgsBlocked) {
+                    postTapToResumeNotification(context)
+                    _lastOverlayError.value = "Android restricted starting the FPS HUD from the background. Toggle it again from inside HyperShield."
+                } else {
+                    _lastOverlayError.value = "Unable to start Floating FPS HUD service."
+                }
             }
         }
 
         fun stop(context: Context) {
-            if (!_isServiceRunning.value) return
+            if (!isServiceRunning.get()) return
             val intent = Intent(context, FloatingFpsService::class.java).apply {
                 action = ACTION_STOP
             }

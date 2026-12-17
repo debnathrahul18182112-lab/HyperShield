@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,7 +68,7 @@ import com.rahuldebnath.hypershield.hardware.SecurityDiagnosticReport
 import com.rahuldebnath.hypershield.remote.EclipseRemoteManager
 import com.rahuldebnath.hypershield.remote.RemoteBannerCard
 import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
-import com.rahuldebnath.hypershield.ui.components.ObsidianCard
+import com.rahuldebnath.hypershield.ui.components.LiquidGlassCard
 import com.rahuldebnath.hypershield.ui.components.ObsidianInnerSurface
 import com.rahuldebnath.hypershield.ui.components.SectionHeader
 import com.rahuldebnath.hypershield.ui.theme.HyperAmber
@@ -76,9 +78,8 @@ import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.HyperIndigo
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
-import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
-import com.rahuldebnath.hypershield.ui.theme.ObsidianCard as ObsidianCardColor
+import com.rahuldebnath.hypershield.ui.theme.TextOnAccent
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 import kotlin.math.roundToInt
@@ -214,10 +215,8 @@ fun HomeScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (activeBanner != null) {
@@ -231,10 +230,11 @@ fun HomeScreen(
             }
         }
 
-        // Hero Security Score Ring Card (matching reference design)
+        // Hero Security Score Ring Glass Card
         item {
-            ObsidianCard(
-                borderColor = ObsidianBorder,
+            LiquidGlassCard(
+                cornerRadius = 28.dp,
+                accentGlowColor = if (isScanning) HyperCyan else scoreColor,
                 contentPadding = 20.dp,
             ) {
                 Box(
@@ -306,14 +306,14 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Rounded.Bolt,
                         contentDescription = "Optimize Now",
-                        tint = Color(0xFF001B20),
+                        tint = TextOnAccent,
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (isScanning) "Scanning Hardware..." else "Optimize Now",
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFF001B20),
+                        color = TextOnAccent,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -322,15 +322,13 @@ fun HomeScreen(
 
         // Quick Tools Header
         item {
-            Text(
-                text = "Quick Tools",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold,
+            SectionHeader(
+                title = "Quick Tools",
+                subtitle = "Instant access to hardware and system controls",
             )
         }
 
-        // 2x3 Quick Tools Grid
+        // 2x3 Quick Tools Liquid Glass Grid
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 quickTools.chunked(2).forEach { rowItems ->
@@ -364,7 +362,7 @@ fun HomeScreen(
         }
 
         item {
-            ObsidianCard(contentPadding = 14.dp) {
+            LiquidGlassCard(contentPadding = 14.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     report.findings.forEach { finding ->
                         val (icon, tint) = when (finding.severity) {
@@ -385,7 +383,7 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(tint.copy(alpha = 0.14f)),
+                                        .background(tint.copy(alpha = 0.16f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -429,11 +427,10 @@ private fun SecurityScoreRing(
         val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
         val arcSize = Size(diameter, diameter)
 
-        // Ambient Cyan/Emerald glow halo
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    HyperCyan.copy(alpha = 0.16f),
+                    HyperCyan.copy(alpha = 0.18f),
                     accentColor.copy(alpha = 0.08f),
                     Color.Transparent,
                 ),
@@ -444,7 +441,6 @@ private fun SecurityScoreRing(
             center = center,
         )
 
-        // Background track ring
         drawArc(
             color = ObsidianBorder,
             startAngle = -90f,
@@ -455,11 +451,10 @@ private fun SecurityScoreRing(
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
         )
 
-        // Foreground progress arc
         val sweep = if (isScanning) 220f else (score.coerceIn(0f, 100f) / 100f) * 360f
         drawArc(
             brush = Brush.sweepGradient(
-                colors = listOf(HyperCyan, accentColor, HyperEmerald, HyperCyan),
+                colors = listOf(HyperCyan, accentColor, HyperBlue, HyperCyan),
                 center = center,
             ),
             startAngle = -90f,
@@ -479,19 +474,16 @@ private fun QuickToolCard(
     onPinShortcut: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    LiquidGlassCard(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
             .testTag(data.testTag),
-        shape = RoundedCornerShape(20.dp),
-        color = ObsidianCardColor,
-        border = BorderStroke(1.dp, ObsidianBorder),
+        cornerRadius = 24.dp,
+        contentPadding = 16.dp,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -501,9 +493,17 @@ private fun QuickToolCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(data.accent.copy(alpha = 0.14f)),
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    data.accent.copy(alpha = 0.24f),
+                                    data.accent.copy(alpha = 0.08f),
+                                ),
+                            ),
+                        )
+                        .border(1.dp, data.accent.copy(alpha = 0.42f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -514,32 +514,37 @@ private fun QuickToolCard(
                     )
                 }
                 if (onPinShortcut != null) {
-                    Surface(
+                    Box(
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(50))
                             .clickable(onClick = onPinShortcut)
                             .testTag("home_pin_fps_turbo_button"),
-                        shape = RoundedCornerShape(50),
-                        color = HyperCyan.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = HyperCyan.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.48f)),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AddToHomeScreen,
-                                contentDescription = "Add FPS Turbo to Home Screen",
-                                tint = HyperCyan,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = "Pin",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = HyperCyan,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddToHomeScreen,
+                                    contentDescription = "Add FPS Turbo to Home Screen",
+                                    tint = HyperCyan,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "Pin",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = HyperCyan,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }

@@ -28,18 +28,18 @@ class FpsSparklineView(context: Context) : View(context) {
     private val fillPath = Path()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#0D1526")
+        color = Color.parseColor("#8C080F24")
         style = Paint.Style.FILL
     }
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#261E293B")
+        color = Color.parseColor("#29FFFFFF")
         style = Paint.Style.STROKE
-        strokeWidth = dpToPx(0.8f)
+        strokeWidth = dpToPx(0.9f)
     }
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1A94A3B8")
+        color = Color.parseColor("#1EFFFFFF")
         style = Paint.Style.STROKE
         strokeWidth = dpToPx(0.75f)
     }
@@ -187,7 +187,7 @@ class FpsSparklineView(context: Context) : View(context) {
 
     companion object {
         private const val MAX_SAMPLES = 26
-        private val COLOR_EMERALD = Color.parseColor("#10B981")
+        private val COLOR_EMERALD = Color.parseColor("#2CE5C6")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
         private val COLOR_RED = Color.parseColor("#EF4444")
     }

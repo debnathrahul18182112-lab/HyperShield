@@ -1,5 +1,8 @@
 package com.rahuldebnath.hypershield.gameturbo
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
@@ -7,7 +10,10 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
@@ -25,7 +31,11 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -148,13 +158,23 @@ class HudSidebarController(
     private var handleHeightDp: Int = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_HEIGHT_DP
     private var handleOpacity: Float = HyperShieldSettingsState.DEFAULT_EDGE_HANDLE_OPACITY
 
-    private var panelView: LinearLayout? = null
+    private var panelView: FrameLayout? = null
+    private var panelBackgroundDrawable: GradientDrawable? = null
     private var panelParams: WindowManager.LayoutParams? = null
     private var bodyScrollView: MaxHeightScrollView? = null
     private var isPanelAdded: Boolean = false
+    private var isPanelClosing: Boolean = false
     private var lastPanelClosedElapsedMs: Long = 0L
     private var activeTab: SidebarTab = SidebarTab.QUICK
     private var isSyncingSliders: Boolean = false
+
+    private var panelMorphAnimator: ValueAnimator? = null
+    private var tabIndicatorView: View? = null
+    private var tabBarHost: FrameLayout? = null
+    private var tabIndicatorAnimator: ValueAnimator? = null
+    private var headerTitleView: TextView? = null
+    private var inlineStatusCapsuleView: TextView? = null
+    private val hideInlineStatusRunnable = Runnable { retractInlineStatusCapsule() }
 
     // Segmented tab buttons + tab containers
     private val tabButtons = mutableMapOf<SidebarTab, TextView>()
@@ -642,7 +662,8 @@ class HudSidebarController(
     }
 
     fun destroy() {
-        closePanel()
+        mainHandler.removeCallbacks(hideInlineStatusRunnable)
+        detachPanelImmediate()
         try {
             devTweaksExecutor.shutdownNow()
         } catch (_: Exception) {
@@ -796,19 +817,33 @@ class HudSidebarController(
     }
 
     private fun openPanel() {
+        if (isPanelClosing) {
+            detachPanelImmediate()
+        }
         if (isPanelAdded) return
         if (!Settings.canDrawOverlays(context)) return
 
         activeTab = SidebarTab.QUICK
         val panel = buildHudPanelView()
+        var windowFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                if (windowManager.isCrossWindowBlurEnabled) {
+                    windowFlags = windowFlags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                }
+            } catch (_: Throwable) {
+                // Cross-window blur check unsupported on device
+            }
+        }
+
         val params = WindowManager.LayoutParams(
             dpToPx(296f),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            windowFlags,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -818,25 +853,109 @@ class HudSidebarController(
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    if ((windowFlags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0) {
+                        blurBehindRadius = dpToPx(20f)
+                    }
+                } catch (_: Throwable) {
+                    // Safely ignore if OEM restricts blurBehindRadius
+                }
+            }
         }
+
+        panel.alpha = 0f
+        panel.scaleX = 0.78f
+        panel.scaleY = 0.78f
+        panel.translationX = -dpToPx(18f).toFloat()
 
         panelView = panel
         panelParams = params
         try {
             windowManager.addView(panel, params)
             isPanelAdded = true
+            isPanelClosing = false
             onPanelOpenChanged(true)
             syncControlState()
             refreshDevMultiWindowUi()
             updateLiveMetrics(latestTelemetry)
+
+            panel.post {
+                if (!isPanelAdded || panelView !== panel) return@post
+                positionTabIndicator(activeTab, animate = false)
+                panel.pivotX = 0f
+                panel.pivotY = (panel.height * 0.5f).coerceAtLeast(dpToPx(120f).toFloat())
+                panelMorphAnimator?.cancel()
+                val startTx = -dpToPx(18f).toFloat()
+                val startRadius = dpToPx(28f).toFloat()
+                val endRadius = dpToPx(24f).toFloat()
+                panelMorphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 280L
+                    interpolator = OvershootInterpolator(1.1f)
+                    addUpdateListener { anim ->
+                        val f = anim.animatedValue as Float
+                        panel.alpha = f.coerceIn(0f, 1f)
+                        val s = 0.78f + (0.22f * f)
+                        panel.scaleX = s
+                        panel.scaleY = s
+                        panel.translationX = startTx * (1f - f)
+                        panelBackgroundDrawable?.cornerRadius = startRadius + ((endRadius - startRadius) * f)
+                    }
+                    start()
+                }
+            }
         } catch (_: Exception) {
             isPanelAdded = false
+            isPanelClosing = false
             panelView = null
         }
     }
 
     fun closePanel() {
-        if (!isPanelAdded) return
+        if (!isPanelAdded || isPanelClosing) return
+        val panel = panelView
+        if (panel == null) {
+            detachPanelImmediate()
+            return
+        }
+        isPanelClosing = true
+        panelMorphAnimator?.cancel()
+        panel.pivotX = 0f
+        panel.pivotY = (panel.height * 0.5f).coerceAtLeast(dpToPx(120f).toFloat())
+        val startScaleX = panel.scaleX
+        val startAlpha = panel.alpha
+        val endTx = -dpToPx(14f).toFloat()
+        panelMorphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 195L
+            interpolator = AccelerateInterpolator()
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                panel.alpha = (startAlpha * (1f - f)).coerceIn(0f, 1f)
+                val s = startScaleX + ((0.80f - startScaleX) * f)
+                panel.scaleX = s
+                panel.scaleY = s
+                panel.translationX = endTx * f
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (isPanelClosing) {
+                        detachPanelImmediate()
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    private fun detachPanelImmediate() {
+        mainHandler.removeCallbacks(hideInlineStatusRunnable)
+        panelMorphAnimator?.cancel()
+        panelMorphAnimator = null
+        tabIndicatorAnimator?.cancel()
+        tabIndicatorAnimator = null
+        isPanelClosing = false
+
+        if (!isPanelAdded && panelView == null) return
         panelView?.let { view ->
             try {
                 windowManager.removeView(view)
@@ -847,8 +966,13 @@ class HudSidebarController(
         isPanelAdded = false
         lastPanelClosedElapsedMs = SystemClock.elapsedRealtime()
         panelView = null
+        panelBackgroundDrawable = null
         panelParams = null
         bodyScrollView = null
+        tabBarHost = null
+        tabIndicatorView = null
+        headerTitleView = null
+        inlineStatusCapsuleView = null
         tabButtons.clear()
         tabContainers.clear()
         presetButtons.clear()
@@ -900,7 +1024,7 @@ class HudSidebarController(
         onPanelOpenChanged(false)
     }
 
-    private fun buildHudPanelView(): LinearLayout {
+    private fun buildHudPanelView(): FrameLayout {
         tabButtons.clear()
         tabContainers.clear()
         presetButtons.clear()
@@ -913,16 +1037,26 @@ class HudSidebarController(
         refreshLockButtons.clear()
         privateDnsButtons.clear()
 
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dpToPx(14f)
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpToPx(22f).toFloat()
-                setColor(COLOR_PANEL_BG)
-                setStroke(dpToPx(1.5f), COLOR_CYAN_BORDER)
+        val radiusPx = dpToPx(24f).toFloat()
+        val bgDrawable = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(COLOR_PANEL_BG_TOP, COLOR_PANEL_BG_BOTTOM),
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setStroke(dpToPx(1.1f), COLOR_CYAN_BORDER)
+        }
+        panelBackgroundDrawable = bgDrawable
+
+        val frameRoot = FrameLayout(context).apply {
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                }
             }
+            background = bgDrawable
+            elevation = dpToPx(10f).toFloat()
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_OUTSIDE) {
                     closePanel()
@@ -933,7 +1067,75 @@ class HudSidebarController(
             }
         }
 
-        // 1. Header Row: "HyperShield HUD" + Close (✕)
+        // Underlying blurred ambient glow layer (never applied to the foreground UI column)
+        val ambientGlowLayer = FrameLayout(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            val topRightOrb = View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    gradientType = GradientDrawable.RADIAL_GRADIENT
+                    gradientRadius = dpToPx(110f).toFloat()
+                    colors = intArrayOf(
+                        Color.parseColor("#304B7BFF"),
+                        Color.TRANSPARENT,
+                    )
+                }
+                layoutParams = FrameLayout.LayoutParams(
+                    dpToPx(190f),
+                    dpToPx(190f),
+                    Gravity.TOP or Gravity.END,
+                ).apply {
+                    topMargin = -dpToPx(50f)
+                    marginEnd = -dpToPx(45f)
+                }
+            }
+            val bottomLeftOrb = View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    gradientType = GradientDrawable.RADIAL_GRADIENT
+                    gradientRadius = dpToPx(110f).toFloat()
+                    colors = intArrayOf(
+                        Color.parseColor("#292CE5C6"),
+                        Color.TRANSPARENT,
+                    )
+                }
+                layoutParams = FrameLayout.LayoutParams(
+                    dpToPx(180f),
+                    dpToPx(180f),
+                    Gravity.BOTTOM or Gravity.START,
+                ).apply {
+                    bottomMargin = -dpToPx(45f)
+                    marginStart = -dpToPx(45f)
+                }
+            }
+            addView(topRightOrb)
+            addView(bottomLeftOrb)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    setRenderEffect(
+                        RenderEffect.createBlurEffect(26f, 26f, Shader.TileMode.CLAMP),
+                    )
+                } catch (_: Throwable) {
+                    // Safe fallback to unblurred radial gradient
+                }
+            }
+        }
+        frameRoot.addView(ambientGlowLayer)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = dpToPx(14f)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        // 1. Header Row: "HyperShield HUD" + Inline Morphing Status Capsule + Close (✕)
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -947,33 +1149,86 @@ class HudSidebarController(
             setTextColor(COLOR_TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        headerTitleView = titleView
+
+        val statusCapsule = TextView(context).apply {
+            visibility = View.GONE
+            alpha = 0f
+            scaleX = 0.86f
+            scaleY = 0.86f
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_CYAN)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dpToPx(9f), dpToPx(4f), dpToPx(9f), dpToPx(4f))
+            background = roundedChipDrawable(Color.parseColor("#2B2CE5C6"), COLOR_CYAN, 14f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = dpToPx(6f)
+            }
+        }
+        inlineStatusCapsuleView = statusCapsule
+
         val closeButton = TextView(context).apply {
             text = "✕"
             gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT_SECONDARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 14f)
-            val size = dpToPx(28f)
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_INNER_BG)
+                setStroke(dpToPx(1f), COLOR_BORDER)
+            }
+            val size = dpToPx(32f)
             layoutParams = LinearLayout.LayoutParams(size, size)
-            setOnClickListener { closePanel() }
+            setOnClickListener {
+                animatePillTap(this)
+                closePanel()
+            }
         }
         headerRow.addView(titleView)
+        headerRow.addView(statusCapsule)
         headerRow.addView(closeButton)
         root.addView(headerRow)
 
         root.addView(verticalSpacer(10f))
 
-        // 2. Clean 4-Pill Segmented Tab Bar: [ Quick | Size | Alerts | Aim ]
-        val tabBar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // 2. Clean 4-Pill Segmented Tab Bar with Sliding Aqua-Cyan Indicator: [ Quick | Size | Alerts | Aim ]
+        val tabBarFrame = FrameLayout(context).apply {
             val pad = dpToPx(3f)
             setPadding(pad, pad, pad, pad)
-            background = roundedChipDrawable(COLOR_CARD_BG, COLOR_BORDER, 12f)
+            background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 14f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        tabBarHost = tabBarFrame
+
+        val slidingIndicator = View(context).apply {
+            background = roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 11f)
+            layoutParams = FrameLayout.LayoutParams(
+                dpToPx(64f),
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.START or Gravity.CENTER_VERTICAL,
+            )
+        }
+        tabIndicatorView = slidingIndicator
+        tabBarFrame.addView(slidingIndicator)
+
+        val tabRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
             )
         }
         val tabItems = listOf(
@@ -991,15 +1246,20 @@ class HudSidebarController(
                 setPadding(dpToPx(4f), dpToPx(7f), dpToPx(4f), dpToPx(7f))
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                background = null
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = dpToPx(3f)
                 }
-                setOnClickListener { selectSidebarTab(tab) }
+                setOnClickListener {
+                    animatePillTap(this)
+                    selectSidebarTab(tab, animate = true)
+                }
             }
             tabButtons[tab] = btn
-            tabBar.addView(btn)
+            tabRow.addView(btn)
         }
-        root.addView(tabBar)
+        tabBarFrame.addView(tabRow)
+        root.addView(tabBarFrame)
 
         root.addView(verticalSpacer(10f))
 
@@ -1039,26 +1299,139 @@ class HudSidebarController(
 
         scroll.addView(bodyHost)
         root.addView(scroll)
+        frameRoot.addView(root)
 
-        selectSidebarTab(activeTab)
-        return root
+        selectSidebarTab(activeTab, animate = false)
+        return frameRoot
     }
 
-    private fun selectSidebarTab(tab: SidebarTab) {
+    private fun selectSidebarTab(tab: SidebarTab, animate: Boolean = true) {
         activeTab = tab
         tabButtons.forEach { (t, btn) ->
             val selected = t == tab
             btn.setTextColor(if (selected) COLOR_DARK_ON_ACCENT else COLOR_TEXT_SECONDARY)
-            btn.background = if (selected) {
-                roundedChipDrawable(COLOR_CYAN, COLOR_CYAN, 9f)
+        }
+        positionTabIndicator(tab, animate = animate)
+        tabContainers.forEach { (t, container) ->
+            if (t == tab) {
+                container.visibility = View.VISIBLE
+                if (animate) {
+                    container.alpha = 0f
+                    container.animate()
+                        .alpha(1f)
+                        .setDuration(180L)
+                        .setInterpolator(PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                        .start()
+                } else {
+                    container.alpha = 1f
+                }
             } else {
-                null
+                container.animate().cancel()
+                container.visibility = View.GONE
             }
         }
-        tabContainers.forEach { (t, container) ->
-            container.visibility = if (t == tab) View.VISIBLE else View.GONE
-        }
         bodyScrollView?.scrollTo(0, 0)
+    }
+
+    private fun positionTabIndicator(tab: SidebarTab, animate: Boolean) {
+        val indicator = tabIndicatorView ?: return
+        val targetBtn = tabButtons[tab] ?: return
+        val host = tabBarHost ?: return
+        if (targetBtn.width <= 0 || host.width <= 0) {
+            host.post { positionTabIndicator(tab, animate = false) }
+            return
+        }
+        val targetX = targetBtn.x - host.paddingStart
+        val targetW = targetBtn.width
+        val targetH = targetBtn.height.coerceAtLeast(dpToPx(28f))
+
+        tabIndicatorAnimator?.cancel()
+        if (!animate || indicator.width <= 0) {
+            indicator.translationX = targetX
+            val lp = indicator.layoutParams
+            if (lp.width != targetW || lp.height != targetH) {
+                lp.width = targetW
+                lp.height = targetH
+                indicator.layoutParams = lp
+            }
+            return
+        }
+
+        val startX = indicator.translationX
+        val startW = indicator.width
+        tabIndicatorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                indicator.translationX = startX + ((targetX - startX) * f)
+                val lp = indicator.layoutParams
+                lp.width = (startW + ((targetW - startW) * f)).roundToInt().coerceAtLeast(1)
+                lp.height = targetH
+                indicator.layoutParams = lp
+            }
+            start()
+        }
+    }
+
+    private fun animatePillTap(view: View) {
+        view.animate().cancel()
+        view.animate()
+            .scaleX(0.94f)
+            .scaleY(0.94f)
+            .setDuration(65L)
+            .withEndAction {
+                view.animate()
+                    .scaleX(1.0f)
+                    .scaleY(1.0f)
+                    .setDuration(150L)
+                    .setInterpolator(OvershootInterpolator(1.6f))
+                    .start()
+            }
+            .start()
+    }
+
+    private fun announceInlineStatus(message: String, accentColor: Int = COLOR_CYAN) {
+        val capsule = inlineStatusCapsuleView ?: return
+        val title = headerTitleView
+        mainHandler.removeCallbacks(hideInlineStatusRunnable)
+        capsule.text = message
+        capsule.setTextColor(accentColor)
+        val tintBg = Color.argb(46, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+        capsule.background = roundedChipDrawable(tintBg, accentColor, 14f)
+        if (capsule.visibility != View.VISIBLE) {
+            capsule.visibility = View.VISIBLE
+            capsule.alpha = 0f
+            capsule.scaleX = 0.85f
+            capsule.scaleY = 0.85f
+        }
+        title?.text = "HUD"
+        capsule.animate().cancel()
+        capsule.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(200L)
+            .setInterpolator(OvershootInterpolator(1.1f))
+            .start()
+        mainHandler.postDelayed(hideInlineStatusRunnable, 2_200L)
+    }
+
+    private fun retractInlineStatusCapsule() {
+        val capsule = inlineStatusCapsuleView ?: return
+        val title = headerTitleView
+        if (capsule.visibility != View.VISIBLE) return
+        capsule.animate().cancel()
+        capsule.animate()
+            .alpha(0f)
+            .scaleX(0.85f)
+            .scaleY(0.85f)
+            .setDuration(160L)
+            .withEndAction {
+                capsule.visibility = View.GONE
+                title?.text = "HyperShield HUD"
+            }
+            .start()
     }
 
     // -------------------------------------------------------------------------
@@ -1273,14 +1646,17 @@ class HudSidebarController(
             ellipsize = TextUtils.TruncateAt.END
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(COLOR_CYAN, COLOR_EMERALD),
+                intArrayOf(COLOR_CYAN, COLOR_BLUE_ACCENT),
             ).apply {
-                cornerRadius = dpToPx(11f).toFloat()
+                cornerRadius = dpToPx(12f).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dpToPx(4f)
             }
-            setOnClickListener { trimBackgroundRam() }
+            setOnClickListener {
+                animatePillTap(this)
+                trimBackgroundRam()
+            }
         }
         actionRow.addView(dndBtn)
         actionRow.addView(trimBtn)
@@ -1591,7 +1967,10 @@ class HudSidebarController(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = dpToPx(3f)
                 }
-                setOnClickListener { onSelect(key) }
+                setOnClickListener {
+                    animatePillTap(this)
+                    onSelect(key)
+                }
             }
             targetMap[key] = pill
             pillsHost.addView(pill)
@@ -1611,7 +1990,10 @@ class HudSidebarController(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
-            setOnClickListener { handleDevTweakToggleClick(tweak) }
+            setOnClickListener {
+                animatePillTap(this)
+                handleDevTweakToggleClick(tweak)
+            }
         }
 
         val labelTv = TextView(context).apply {
@@ -1742,6 +2124,8 @@ class HudSidebarController(
             if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
                 closePanel()
                 DeveloperTweaksHelper.openDeveloperOptions(context)
+            } else {
+                announceInlineStatus("Anim: ${option.label}", COLOR_CYAN)
             }
             Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
             return
@@ -1756,6 +2140,8 @@ class HudSidebarController(
                         if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
                             closePanel()
                             DeveloperTweaksHelper.openDeveloperOptions(context)
+                        } else {
+                            announceInlineStatus("Anim: ${option.label}", COLOR_CYAN)
                         }
                         Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
                     }
@@ -1782,6 +2168,8 @@ class HudSidebarController(
             if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
                 closePanel()
                 DeveloperTweaksHelper.openRefreshRateFallbackSettings(context)
+            } else {
+                announceInlineStatus("Hz: ${option.label}", COLOR_EMERALD)
             }
             Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
             return
@@ -1796,6 +2184,8 @@ class HudSidebarController(
                         if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
                             closePanel()
                             DeveloperTweaksHelper.openRefreshRateFallbackSettings(context)
+                        } else {
+                            announceInlineStatus("Hz: ${option.label}", COLOR_EMERALD)
                         }
                         Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
                     }
@@ -1834,6 +2224,8 @@ class HudSidebarController(
             if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
                 closePanel()
                 DeveloperTweaksHelper.openPrivateDnsSettings(context)
+            } else if (result.isSuccess) {
+                announceInlineStatus("DNS: ${preset.shortLabel}", COLOR_CYAN)
             }
             Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
             return
@@ -1848,6 +2240,8 @@ class HudSidebarController(
                         if (result.outcome == PowerTweakApplyOutcome.NEEDS_FALLBACK_SETTINGS) {
                             closePanel()
                             DeveloperTweaksHelper.openPrivateDnsSettings(context)
+                        } else if (result.isSuccess) {
+                            announceInlineStatus("DNS: ${preset.shortLabel}", COLOR_CYAN)
                         }
                         Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
                     }
@@ -1969,6 +2363,7 @@ class HudSidebarController(
                     if (idx > 0) marginStart = dpToPx(6f)
                 }
                 setOnClickListener {
+                    animatePillTap(this)
                     callbacks?.onSelectPreset(preset)
                 }
             }
@@ -2179,7 +2574,10 @@ class HudSidebarController(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = dpToPx(6f)
                 }
-                setOnClickListener { callbacks?.onSelectTelemetryRefreshMs(intervalMs) }
+                setOnClickListener {
+                    animatePillTap(this)
+                    callbacks?.onSelectTelemetryRefreshMs(intervalMs)
+                }
             }
             refreshButtons[intervalMs] = btn
             refreshRow.addView(btn)
@@ -2228,7 +2626,10 @@ class HudSidebarController(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = dpToPx(6f)
                 }
-                setOnClickListener { callbacks?.onSelectThermalThresholdC(tempC) }
+                setOnClickListener {
+                    animatePillTap(this)
+                    callbacks?.onSelectThermalThresholdC(tempC)
+                }
             }
             thermalThresholdButtons[tempC] = btn
             threshRow.addView(btn)
@@ -2296,7 +2697,10 @@ class HudSidebarController(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = dpToPx(5f)
                 }
-                setOnClickListener { callbacks?.onSelectCrosshairStyle(style) }
+                setOnClickListener {
+                    animatePillTap(this)
+                    callbacks?.onSelectCrosshairStyle(style)
+                }
             }
             crosshairStyleButtons[style] = btn
             styleRow.addView(btn)
@@ -2328,7 +2732,10 @@ class HudSidebarController(
                 layoutParams = LinearLayout.LayoutParams(0, dpToPx(34f), 1f).apply {
                     if (idx > 0) marginStart = dpToPx(2f)
                 }
-                setOnClickListener { callbacks?.onSelectCrosshairColor(swatchColor) }
+                setOnClickListener {
+                    animatePillTap(this)
+                    callbacks?.onSelectCrosshairColor(swatchColor)
+                }
             }
             val circle = View(context).apply {
                 layoutParams = FrameLayout.LayoutParams(swatchSizePx, swatchSizePx, Gravity.CENTER)
@@ -2441,7 +2848,10 @@ class HudSidebarController(
                     if (isAccent) COLOR_CYAN_BORDER else COLOR_BORDER,
                     10f,
                 )
-                setOnClickListener { onClick() }
+                setOnClickListener {
+                    animatePillTap(this)
+                    onClick()
+                }
             }
 
         // Row 1: Up button centered
@@ -2607,12 +3017,15 @@ class HudSidebarController(
         setPadding(dpToPx(8f), dpToPx(10f), dpToPx(8f), dpToPx(10f))
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
-        background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 11f)
+        background = roundedChipDrawable(COLOR_INNER_BG, COLOR_BORDER, 12f)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         )
-        setOnClickListener { onClick() }
+        setOnClickListener {
+            animatePillTap(this)
+            onClick()
+        }
     }
 
     private fun buildSliderHeader(title: String, initialValue: String): Pair<LinearLayout, TextView> {
@@ -2768,6 +3181,11 @@ class HudSidebarController(
         }
         val freedBytes = (afterInfo.availMem - beforeInfo.availMem).coerceAtLeast(0L)
         val availText = HardwareTelemetry.formatBytes(afterInfo.availMem)
+        val inlineText = when {
+            freedBytes > 1_048_576L -> "Freed ${HardwareTelemetry.formatBytes(freedBytes)}"
+            else -> "Avail $availText"
+        }
+        announceInlineStatus(inlineText, COLOR_EMERALD)
         val msg = when {
             freedBytes > 1_048_576L ->
                 "Freed ${HardwareTelemetry.formatBytes(freedBytes)} RAM • Available: $availText"
@@ -2881,20 +3299,22 @@ class HudSidebarController(
         private const val BRIGHTNESS_MIN_RAW = 10
         private const val BRIGHTNESS_MAX_RAW = 255
 
-        private val COLOR_PANEL_BG = Color.parseColor("#F50B0F17")
-        private val COLOR_CARD_BG = Color.parseColor("#141B26")
-        private val COLOR_INNER_BG = Color.parseColor("#0E1420")
-        private val COLOR_BORDER = Color.parseColor("#1E293B")
-        private val COLOR_CYAN = Color.parseColor("#00E5FF")
-        private val COLOR_CYAN_BORDER = Color.parseColor("#8800E5FF")
-        private val COLOR_HANDLE_CYAN = Color.parseColor("#CC00E5FF")
-        private val COLOR_EMERALD = Color.parseColor("#10B981")
+        private val COLOR_PANEL_BG_TOP = Color.parseColor("#E3131E3E")
+        private val COLOR_PANEL_BG_BOTTOM = Color.parseColor("#DE080E22")
+        private val COLOR_CARD_BG = Color.parseColor("#8C141F3F")
+        private val COLOR_INNER_BG = Color.parseColor("#990D1631")
+        private val COLOR_BORDER = Color.parseColor("#29FFFFFF")
+        private val COLOR_CYAN = Color.parseColor("#2CE5C6")
+        private val COLOR_BLUE_ACCENT = Color.parseColor("#4B7BFF")
+        private val COLOR_CYAN_BORDER = Color.parseColor("#38FFFFFF")
+        private val COLOR_HANDLE_CYAN = Color.parseColor("#CC2CE5C6")
+        private val COLOR_EMERALD = Color.parseColor("#2CE5C6")
         private val COLOR_AMBER = Color.parseColor("#F59E0B")
         private val COLOR_GOLD = Color.parseColor("#FBBF24")
         private val COLOR_RED = Color.parseColor("#EF4444")
         private val COLOR_CORAL_RED = Color.parseColor("#FF5C5C")
-        private val COLOR_DARK_ON_ACCENT = Color.parseColor("#001B20")
-        private val COLOR_TEXT_PRIMARY = Color.parseColor("#F1F5F9")
+        private val COLOR_DARK_ON_ACCENT = Color.parseColor("#041620")
+        private val COLOR_TEXT_PRIMARY = Color.parseColor("#F8FAFC")
         private val COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8")
     }
 }

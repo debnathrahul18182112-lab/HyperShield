@@ -10,11 +10,11 @@ import androidx.compose.ui.unit.dp
 
 private val HyperShieldColorScheme = darkColorScheme(
     primary = HyperCyan,
-    onPrimary = Color(0xFF001F24),
+    onPrimary = TextOnAccent,
     primaryContainer = HyperCyanContainer,
     onPrimaryContainer = HyperCyan,
-    secondary = HyperEmerald,
-    onSecondary = Color(0xFF002116),
+    secondary = HyperBlue,
+    onSecondary = TextPrimary,
     secondaryContainer = HyperEmeraldContainer,
     onSecondaryContainer = HyperEmerald,
     tertiary = HyperAmber,
@@ -31,20 +31,20 @@ private val HyperShieldColorScheme = darkColorScheme(
     onSurface = TextPrimary,
     surfaceVariant = ObsidianCard,
     onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = ObsidianBg,
+    surfaceContainerLowest = ObsidianBgDeep,
     surfaceContainerLow = ObsidianSurface,
     surfaceContainer = ObsidianCard,
     surfaceContainerHigh = ObsidianCardElevated,
-    surfaceContainerHighest = Color(0xFF223044),
+    surfaceContainerHighest = Color(0xFF1F2B4D),
     outline = ObsidianBorder,
     outlineVariant = ObsidianBorderHighlight,
 )
 
 val HyperShieldShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 

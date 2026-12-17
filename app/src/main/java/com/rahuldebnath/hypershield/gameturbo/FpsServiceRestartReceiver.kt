@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import androidx.core.content.ContextCompat
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,12 +24,7 @@ class FpsServiceRestartReceiver : BroadcastReceiver() {
             try {
                 val state = HyperShieldPreferences(appContext).readSnapshot()
                 if (state.hasAnyOverlayEnabled) {
-                    val serviceIntent = Intent(appContext, FloatingFpsService::class.java)
-                    try {
-                        ContextCompat.startForegroundService(appContext, serviceIntent)
-                    } catch (_: Exception) {
-                        // Safely ignore if OS blocks restart in strict background state
-                    }
+                    FloatingFpsService.startFromBootOrBackground(appContext, state)
                 }
             } catch (_: Exception) {
                 // Ignore DataStore read errors during shutdown

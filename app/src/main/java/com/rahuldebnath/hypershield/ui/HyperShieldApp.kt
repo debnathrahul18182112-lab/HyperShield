@@ -2,6 +2,8 @@ package com.rahuldebnath.hypershield.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,9 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,13 +34,8 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,12 +53,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -75,7 +79,9 @@ import com.rahuldebnath.hypershield.hardware.ShortcutHelper
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.remote.DynamicLabsScreen
 import com.rahuldebnath.hypershield.remote.MaintenanceGate
+import com.rahuldebnath.hypershield.ui.components.GlassCircleIconButton
 import com.rahuldebnath.hypershield.ui.components.HyperPrimaryGradient
+import com.rahuldebnath.hypershield.ui.components.LiquidGlassBackdrop
 import com.rahuldebnath.hypershield.ui.screens.BatteryScreen
 import com.rahuldebnath.hypershield.ui.screens.CleanerScreen
 import com.rahuldebnath.hypershield.ui.screens.FpsTurboStandaloneScreen
@@ -85,14 +91,15 @@ import com.rahuldebnath.hypershield.ui.screens.SettingsScreen
 import com.rahuldebnath.hypershield.ui.screens.ToolsScreen
 import com.rahuldebnath.hypershield.ui.screens.ToolsSubTab
 import com.rahuldebnath.hypershield.ui.screens.UpdateAvailableDialog
+import com.rahuldebnath.hypershield.ui.theme.GlassRimBottom
+import com.rahuldebnath.hypershield.ui.theme.GlassRimTop
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
 import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.JetBrainsMonoFontFamily
-import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
 import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
-import com.rahuldebnath.hypershield.ui.theme.ObsidianSurface
+import com.rahuldebnath.hypershield.ui.theme.TextOnAccent
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
@@ -126,6 +133,8 @@ fun HyperShieldApp(
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
 
     var selectedToolsSubTab by rememberSaveable { mutableStateOf(ToolsSubTab.PERMS) }
+    var toolsDeepLinkNonce by rememberSaveable { mutableIntStateOf(0) }
+    var toolsHubResetNonce by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(requestedRoute) {
         if (requestedRoute == ShortcutHelper.ROUTE_VALUE_FPS_TURBO) {
@@ -191,6 +200,7 @@ fun HyperShieldApp(
         BottomNavTab(ROUTE_BATTERY, R.string.nav_battery, Icons.Rounded.BatteryChargingFull, Icons.Outlined.BatteryChargingFull, "nav_battery"),
         BottomNavTab(ROUTE_TOOLS, R.string.nav_tools, Icons.Rounded.Build, Icons.Outlined.Build, "nav_tools"),
     )
+    val showFloatingBottomBar = currentRoute in setOf(ROUTE_HOME, ROUTE_CLEANER, ROUTE_BATTERY, ROUTE_TOOLS)
 
     fun navigateToTopTab(route: String) {
         navController.navigate(route) {
@@ -217,335 +227,407 @@ fun HyperShieldApp(
             )
         }
 
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(ObsidianBg),
-            containerColor = ObsidianBg,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
-                if (currentRoute != ROUTE_FPS_TURBO && currentRoute != ROUTE_DYNAMIC_LABS) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = ObsidianBg,
-                        titleContentColor = TextPrimary,
-                        navigationIconContentColor = TextPrimary,
-                        actionIconContentColor = TextPrimary,
-                    ),
-                    navigationIcon = {
-                        if (currentRoute == ROUTE_SETTINGS) {
-                            IconButton(
-                                onClick = { navController.popBackStack() },
-                                modifier = Modifier.testTag("settings_back_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                )
-                            }
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (currentRoute != ROUTE_SETTINGS) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(HyperPrimaryGradient),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Shield,
-                                        contentDescription = "HyperShield",
-                                        tint = Color(0xFF001B20),
-                                        modifier = Modifier.size(19.dp),
+        LiquidGlassBackdrop {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    if (currentRoute != ROUTE_FPS_TURBO && currentRoute != ROUTE_DYNAMIC_LABS) {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                titleContentColor = TextPrimary,
+                                navigationIconContentColor = TextPrimary,
+                                actionIconContentColor = TextPrimary,
+                            ),
+                            navigationIcon = {
+                                if (currentRoute == ROUTE_SETTINGS) {
+                                    GlassCircleIconButton(
+                                        onClick = { navController.popBackStack() },
+                                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back",
+                                        modifier = Modifier
+                                            .padding(start = 8.dp)
+                                            .testTag("settings_back_button"),
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.app_name),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary,
-                                    )
-                                    Text(
-                                        text = "${deviceInfo.deviceName} • ${deviceInfo.refreshRateHz}Hz",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "Settings & Updater",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary,
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        if (currentRoute != ROUTE_SETTINGS) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = ObsidianInnerRow,
-                                    border = BorderStroke(1.dp, ObsidianBorder),
-                                ) {
-                                    Text(
-                                        text = "${battery.levelPercent}%",
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
+                            },
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (currentRoute != ROUTE_SETTINGS) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(HyperPrimaryGradient),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shield,
+                                                contentDescription = "HyperShield",
+                                                tint = TextOnAccent,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = stringResource(R.string.app_name),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimary,
+                                            )
+                                            Text(
+                                                text = "${deviceInfo.deviceName} • ${deviceInfo.refreshRateHz}Hz",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Settings & Updater",
+                                            style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
-                                        ),
-                                        color = HyperEmerald,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { navController.navigate(ROUTE_SETTINGS) },
-                                    modifier = Modifier.testTag("top_bar_settings_button"),
-                                ) {
-                                    BadgedBox(
-                                        badge = {
-                                            if (hasUpdateAvailable) {
-                                                Badge(containerColor = HyperRed)
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Settings,
-                                            contentDescription = "Settings",
-                                            tint = if (hasUpdateAvailable) HyperCyan else TextSecondary,
+                                            color = TextPrimary,
+                                            modifier = Modifier.padding(start = 4.dp),
                                         )
                                     }
                                 }
-                            }
-                        }
-                    },
-                )
-                HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
-                }
-            }
-        },
-        bottomBar = {
-            if (currentRoute != ROUTE_SETTINGS &&
-                currentRoute != ROUTE_FPS_TURBO &&
-                currentRoute != ROUTE_DYNAMIC_LABS
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
-                    NavigationBar(
-                        containerColor = ObsidianSurface,
-                        tonalElevation = 0.dp,
+                            },
+                            actions = {
+                                if (currentRoute != ROUTE_SETTINGS) {
+                                    Row(
+                                        modifier = Modifier.padding(end = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = ObsidianInnerRow,
+                                            border = BorderStroke(1.dp, ObsidianBorder),
+                                        ) {
+                                            Text(
+                                                text = "${battery.levelPercent}%",
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                                color = HyperEmerald,
+                                            )
+                                        }
+                                        BadgedBox(
+                                            badge = {
+                                                if (hasUpdateAvailable) {
+                                                    Badge(containerColor = HyperRed)
+                                                }
+                                            },
+                                        ) {
+                                            GlassCircleIconButton(
+                                                onClick = { navController.navigate(ROUTE_SETTINGS) },
+                                                icon = Icons.Rounded.Settings,
+                                                contentDescription = "Settings",
+                                                iconTint = if (hasUpdateAvailable) HyperCyan else TextPrimary,
+                                                modifier = Modifier.testTag("top_bar_settings_button"),
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                },
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = ROUTE_HOME,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = innerPadding.calculateTopPadding()),
                     ) {
-                        bottomTabs.forEach { tab ->
-                            val selected = currentRoute == tab.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTopTab(tab.route) },
-                                modifier = Modifier.testTag(tab.testTag),
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes),
-                                    )
+                        composable(ROUTE_HOME) {
+                            HomeScreen(
+                                deviceInfo = deviceInfo,
+                                report = report,
+                                isScanning = isScanningHome,
+                                scanStatusText = scanStatusText,
+                                cleanableTotalBytes = cleanableTotalBytes,
+                                highRiskAppCount = highRiskAppCount,
+                                installedAppCount = installedAppCount,
+                                armedGamesCount = armedGamesCount,
+                                onOptimizeClick = { viewModel.runOptimizeScan() },
+                                onQuickToolClick = { dest ->
+                                    when (dest) {
+                                        QuickToolDestination.CLEANER -> navigateToTopTab(ROUTE_CLEANER)
+                                        QuickToolDestination.BATTERY -> navigateToTopTab(ROUTE_BATTERY)
+                                        QuickToolDestination.PERMISSION_AUDIT -> {
+                                            selectedToolsSubTab = ToolsSubTab.PERMS
+                                            toolsDeepLinkNonce++
+                                            navigateToTopTab(ROUTE_TOOLS)
+                                        }
+                                        QuickToolDestination.APP_MANAGER -> {
+                                            selectedToolsSubTab = ToolsSubTab.APPS
+                                            toolsDeepLinkNonce++
+                                            navigateToTopTab(ROUTE_TOOLS)
+                                        }
+                                        QuickToolDestination.FLOATING_FPS -> {
+                                            navController.navigate(ROUTE_FPS_TURBO) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                        QuickToolDestination.CHECK_UPDATES -> {
+                                            navController.navigate(ROUTE_SETTINGS)
+                                            viewModel.checkForUpdates(userInitiated = true)
+                                        }
+                                    }
                                 },
-                                label = {
-                                    Text(
-                                        text = stringResource(tab.labelRes),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
+                                onPinFpsTurboShortcut = { ShortcutHelper.pinFpsTurboShortcut(context) },
+                            )
+                        }
+
+                        composable(ROUTE_CLEANER) {
+                            CleanerScreen(
+                                storage = storage,
+                                files = cleanableFiles,
+                                isScanning = isScanningFiles,
+                                statusMessage = cleanerMessage,
+                                onRefreshScan = { viewModel.scanCleanableFiles() },
+                                onDeleteLegacy = { uris -> viewModel.deleteLegacyFiles(uris) },
+                                onModernDeleteCompleted = { count -> viewModel.onModernDeleteCompleted(count) },
+                                onClearMessage = { viewModel.clearCleanerMessage() },
+                            )
+                        }
+
+                        composable(ROUTE_BATTERY) {
+                            BatteryScreen(
+                                battery = battery,
+                                batteryCurvePoints = batteryCurvePoints,
+                                chargerTestState = chargerSpeedTestState,
+                                deviceInfo = deviceInfo,
+                                ram = ram,
+                                isPowerSaveMode = isPowerSaveMode,
+                                settings = settings,
+                                onStartChargerTest = { viewModel.startChargerSpeedTest() },
+                                onStopChargerTest = { viewModel.stopChargerSpeedTest() },
+                                onToggleSmartChargeAlarm = { viewModel.setSmartChargeAlarmEnabled(it) },
+                                onSelectSmartChargeTarget = { viewModel.setSmartChargeTargetPercent(it) },
+                                onToggleLiveChargingCapsule = { viewModel.setLiveChargingCapsuleEnabled(it) },
+                                onSelectChargingGlowMode = { viewModel.setChargingGlowMode(it) },
+                                onPreviewLiveCapsule = { viewModel.previewLiveChargingCapsule() },
+                                onTestChargingGlow = { viewModel.testChargingGlow() },
+                            )
+                        }
+
+                        composable(ROUTE_TOOLS) {
+                            ToolsScreen(
+                                selectedTab = selectedToolsSubTab,
+                                onSelectTab = { selectedToolsSubTab = it },
+                                deepLinkNonce = toolsDeepLinkNonce,
+                                hubResetNonce = toolsHubResetNonce,
+                                allInstalledApps = allInstalledApps,
+                                isLoadingApps = isLoadingApps,
+                                showSystemApps = showSystemApps,
+                                auditedApps = auditedApps,
+                                isAuditingPermissions = isAuditingPermissions,
+                                onRefreshAudit = { viewModel.runPermissionAudit() },
+                                onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
+                                onRefreshApps = { viewModel.loadInstalledApps() },
+                            )
+                        }
+
+                        composable(ROUTE_FPS_TURBO) {
+                            FpsTurboStandaloneScreen(
+                                settings = settings,
+                                permissions = permissions,
+                                deviceInfo = deviceInfo,
+                                isFpsServiceRunning = isFpsRunning,
+                                fpsOverlayNotice = fpsOverlayNotice,
+                                onDismissOverlayNotice = { viewModel.clearFpsOverlayNotice() },
+                                launcherApps = launcherApps,
+                                onToggleAlwaysShow = { viewModel.setFpsAlwaysShow(it) },
+                                onToggleAutoGamesOnly = { viewModel.setFpsAutoGamesOnly(it) },
+                                onToggleSidebarAlwaysShow = { viewModel.setSidebarAlwaysShow(it) },
+                                onToggleSidebarAutoGamesOnly = { viewModel.setSidebarAutoGamesOnly(it) },
+                                onSelectPreset = { viewModel.setFpsOverlayPreset(it) },
+                                onPreviewOverlayAppearance = { w, h, s, o ->
+                                    viewModel.previewFpsOverlayAppearance(w, h, s, o)
                                 },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = HyperCyan,
-                                    selectedTextColor = HyperCyan,
-                                    indicatorColor = HyperCyan.copy(alpha = 0.14f),
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary,
-                                ),
+                                onChangeWidthDp = { viewModel.setFpsOverlayWidthDp(it) },
+                                onChangeHeightDp = { viewModel.setFpsOverlayHeightDp(it) },
+                                onChangeScale = { viewModel.setFpsOverlayScale(it) },
+                                onChangeOpacity = { viewModel.setFpsOverlayOpacity(it) },
+                                onPreviewEdgeHandleAppearance = { w, h, o ->
+                                    viewModel.previewEdgeHandleAppearance(w, h, o)
+                                },
+                                onChangeEdgeHandleWidthDp = { viewModel.setEdgeHandleWidthDp(it) },
+                                onChangeEdgeHandleHeightDp = { viewModel.setEdgeHandleHeightDp(it) },
+                                onChangeEdgeHandleOpacity = { viewModel.setEdgeHandleOpacity(it) },
+                                onToggleLockHudPosition = { viewModel.setLockHudPosition(it) },
+                                onSelectTelemetryRefreshMs = { viewModel.setTelemetryRefreshIntervalMs(it) },
+                                onToggleThermalAlert = { viewModel.setThermalAlertEnabled(it) },
+                                onSelectThermalThresholdC = { viewModel.setThermalAlertThresholdC(it) },
+                                onToggleLiveNetSpeed = { viewModel.setShowLiveNetSpeed(it) },
+                                onToggleLivePing = { viewModel.setShowLivePing(it) },
+                                onToggleCrosshair = { viewModel.setCrosshairEnabled(it) },
+                                onSelectCrosshairStyle = { viewModel.setCrosshairStyle(it) },
+                                onSelectCrosshairColor = { viewModel.setCrosshairColor(it) },
+                                onPreviewCrosshairAppearance = { sizeDp, opacity ->
+                                    viewModel.previewCrosshairAppearance(sizeDp, opacity)
+                                },
+                                onChangeCrosshairSizeDp = { viewModel.setCrosshairSizeDp(it) },
+                                onChangeCrosshairOpacity = { viewModel.setCrosshairOpacity(it) },
+                                onNudgeCrosshairOffset = { dx, dy -> viewModel.nudgeCrosshairOffset(dx, dy) },
+                                onResetCrosshairOffset = { viewModel.resetCrosshairOffset() },
+                                onSaveCustomPrivateDns = { viewModel.setCustomPrivateDns(it) },
+                                onToggleShizukuProMode = { viewModel.setShizukuProMode(it) },
+                                onClearGameSessions = { viewModel.clearGameSessions() },
+                                onAddGame = { viewModel.addSelectedGame(it) },
+                                onRemoveGame = { viewModel.removeSelectedGame(it) },
+                                onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },
+                                onRefreshPermissions = { viewModel.refreshLiveHardware() },
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateToTopTab(ROUTE_HOME)
+                                    }
+                                },
+                            )
+                        }
+
+                        composable(ROUTE_SETTINGS) {
+                            SettingsScreen(
+                                deviceInfo = deviceInfo,
+                                updateInfo = updateInfo,
+                                isCheckingUpdate = isCheckingUpdate,
+                                updateStatusMessage = updateStatusMessage,
+                                customPrivateDns = settings.customPrivateDns,
+                                onSaveCustomPrivateDns = { viewModel.setCustomPrivateDns(it) },
+                                onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
+                                onOpenUpdateDialog = { viewModel.openUpdateDialogIfAvailable() },
+                                onOpenLabs = {
+                                    navController.navigate(ROUTE_DYNAMIC_LABS) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                modifier = Modifier.navigationBarsPadding(),
+                            )
+                        }
+
+                        composable(ROUTE_DYNAMIC_LABS) {
+                            DynamicLabsScreen(
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateToTopTab(ROUTE_HOME)
+                                    }
+                                },
                             )
                         }
                     }
-                }
-            }
-        },
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = ROUTE_HOME,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            composable(ROUTE_HOME) {
-                HomeScreen(
-                    deviceInfo = deviceInfo,
-                    report = report,
-                    isScanning = isScanningHome,
-                    scanStatusText = scanStatusText,
-                    cleanableTotalBytes = cleanableTotalBytes,
-                    highRiskAppCount = highRiskAppCount,
-                    installedAppCount = installedAppCount,
-                    armedGamesCount = armedGamesCount,
-                    onOptimizeClick = { viewModel.runOptimizeScan() },
-                    onQuickToolClick = { dest ->
-                        when (dest) {
-                            QuickToolDestination.CLEANER -> navigateToTopTab(ROUTE_CLEANER)
-                            QuickToolDestination.BATTERY -> navigateToTopTab(ROUTE_BATTERY)
-                            QuickToolDestination.PERMISSION_AUDIT -> {
-                                selectedToolsSubTab = ToolsSubTab.PERMS
-                                navigateToTopTab(ROUTE_TOOLS)
-                            }
-                            QuickToolDestination.APP_MANAGER -> {
-                                selectedToolsSubTab = ToolsSubTab.APPS
-                                navigateToTopTab(ROUTE_TOOLS)
-                            }
-                            QuickToolDestination.FLOATING_FPS -> {
-                                navController.navigate(ROUTE_FPS_TURBO) {
-                                    launchSingleTop = true
+
+                    if (showFloatingBottomBar) {
+                        FloatingGlassBottomNavBar(
+                            tabs = bottomTabs,
+                            currentRoute = currentRoute,
+                            onSelectTab = { route ->
+                                if (route == ROUTE_TOOLS) {
+                                    toolsHubResetNonce++
                                 }
-                            }
-                            QuickToolDestination.CHECK_UPDATES -> {
-                                navController.navigate(ROUTE_SETTINGS)
-                                viewModel.checkForUpdates(userInitiated = true)
-                            }
-                        }
-                    },
-                    onPinFpsTurboShortcut = { ShortcutHelper.pinFpsTurboShortcut(context) },
-                )
-            }
-
-            composable(ROUTE_CLEANER) {
-                CleanerScreen(
-                    storage = storage,
-                    files = cleanableFiles,
-                    isScanning = isScanningFiles,
-                    statusMessage = cleanerMessage,
-                    onRefreshScan = { viewModel.scanCleanableFiles() },
-                    onDeleteLegacy = { uris -> viewModel.deleteLegacyFiles(uris) },
-                    onModernDeleteCompleted = { count -> viewModel.onModernDeleteCompleted(count) },
-                    onClearMessage = { viewModel.clearCleanerMessage() },
-                )
-            }
-
-            composable(ROUTE_BATTERY) {
-                BatteryScreen(
-                    battery = battery,
-                    batteryCurvePoints = batteryCurvePoints,
-                    chargerTestState = chargerSpeedTestState,
-                    deviceInfo = deviceInfo,
-                    ram = ram,
-                    isPowerSaveMode = isPowerSaveMode,
-                    settings = settings,
-                    onStartChargerTest = { viewModel.startChargerSpeedTest() },
-                    onStopChargerTest = { viewModel.stopChargerSpeedTest() },
-                    onToggleSmartChargeAlarm = { viewModel.setSmartChargeAlarmEnabled(it) },
-                    onSelectSmartChargeTarget = { viewModel.setSmartChargeTargetPercent(it) },
-                    onToggleLiveChargingCapsule = { viewModel.setLiveChargingCapsuleEnabled(it) },
-                    onPreviewLiveCapsule = { viewModel.previewLiveChargingCapsule() },
-                )
-            }
-
-            composable(ROUTE_TOOLS) {
-                ToolsScreen(
-                    selectedTab = selectedToolsSubTab,
-                    onSelectTab = { selectedToolsSubTab = it },
-                    allInstalledApps = allInstalledApps,
-                    isLoadingApps = isLoadingApps,
-                    showSystemApps = showSystemApps,
-                    auditedApps = auditedApps,
-                    isAuditingPermissions = isAuditingPermissions,
-                    onRefreshAudit = { viewModel.runPermissionAudit() },
-                    onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
-                    onRefreshApps = { viewModel.loadInstalledApps() },
-                )
-            }
-
-            composable(ROUTE_FPS_TURBO) {
-                FpsTurboStandaloneScreen(
-                    settings = settings,
-                    permissions = permissions,
-                    deviceInfo = deviceInfo,
-                    isFpsServiceRunning = isFpsRunning,
-                    fpsOverlayNotice = fpsOverlayNotice,
-                    onDismissOverlayNotice = { viewModel.clearFpsOverlayNotice() },
-                    launcherApps = launcherApps,
-                    onToggleAlwaysShow = { viewModel.setFpsAlwaysShow(it) },
-                    onToggleAutoGamesOnly = { viewModel.setFpsAutoGamesOnly(it) },
-                    onToggleSidebarAlwaysShow = { viewModel.setSidebarAlwaysShow(it) },
-                    onToggleSidebarAutoGamesOnly = { viewModel.setSidebarAutoGamesOnly(it) },
-                    onSelectPreset = { viewModel.setFpsOverlayPreset(it) },
-                    onPreviewOverlayAppearance = { w, h, s, o ->
-                        viewModel.previewFpsOverlayAppearance(w, h, s, o)
-                    },
-                    onChangeWidthDp = { viewModel.setFpsOverlayWidthDp(it) },
-                    onChangeHeightDp = { viewModel.setFpsOverlayHeightDp(it) },
-                    onChangeScale = { viewModel.setFpsOverlayScale(it) },
-                    onChangeOpacity = { viewModel.setFpsOverlayOpacity(it) },
-                    onPreviewEdgeHandleAppearance = { w, h, o ->
-                        viewModel.previewEdgeHandleAppearance(w, h, o)
-                    },
-                    onChangeEdgeHandleWidthDp = { viewModel.setEdgeHandleWidthDp(it) },
-                    onChangeEdgeHandleHeightDp = { viewModel.setEdgeHandleHeightDp(it) },
-                    onChangeEdgeHandleOpacity = { viewModel.setEdgeHandleOpacity(it) },
-                    onToggleLockHudPosition = { viewModel.setLockHudPosition(it) },
-                    onSelectTelemetryRefreshMs = { viewModel.setTelemetryRefreshIntervalMs(it) },
-                    onToggleThermalAlert = { viewModel.setThermalAlertEnabled(it) },
-                    onSelectThermalThresholdC = { viewModel.setThermalAlertThresholdC(it) },
-                    onToggleLiveNetSpeed = { viewModel.setShowLiveNetSpeed(it) },
-                    onToggleLivePing = { viewModel.setShowLivePing(it) },
-                    onToggleCrosshair = { viewModel.setCrosshairEnabled(it) },
-                    onToggleShizukuProMode = { viewModel.setShizukuProMode(it) },
-                    onClearGameSessions = { viewModel.clearGameSessions() },
-                    onAddGame = { viewModel.addSelectedGame(it) },
-                    onRemoveGame = { viewModel.removeSelectedGame(it) },
-                    onToggleAutoFpsGame = { pkg, enabled -> viewModel.toggleAutoFpsForGame(pkg, enabled) },
-                    onRefreshPermissions = { viewModel.refreshLiveHardware() },
-                    onBack = {
-                        if (!navController.popBackStack()) {
-                            navigateToTopTab(ROUTE_HOME)
-                        }
-                    },
-                )
-            }
-
-            composable(ROUTE_SETTINGS) {
-                SettingsScreen(
-                    deviceInfo = deviceInfo,
-                    updateInfo = updateInfo,
-                    isCheckingUpdate = isCheckingUpdate,
-                    updateStatusMessage = updateStatusMessage,
-                    customPrivateDns = settings.customPrivateDns,
-                    onSaveCustomPrivateDns = { viewModel.setCustomPrivateDns(it) },
-                    onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
-                    onOpenUpdateDialog = { viewModel.openUpdateDialogIfAvailable() },
-                    onOpenLabs = {
-                        navController.navigate(ROUTE_DYNAMIC_LABS) {
-                            launchSingleTop = true
-                        }
-                    },
-                )
-            }
-
-            composable(ROUTE_DYNAMIC_LABS) {
-                DynamicLabsScreen(
-                    onBack = {
-                        if (!navController.popBackStack()) {
-                            navigateToTopTab(ROUTE_HOME)
-                        }
-                    },
-                )
+                                navigateToTopTab(route)
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun FloatingGlassBottomNavBar(
+    tabs: List<BottomNavTab>,
+    currentRoute: String,
+    onSelectTab: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val barShape = RoundedCornerShape(32.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 520.dp)
+            .shadow(
+                elevation = 16.dp,
+                shape = barShape,
+                ambientColor = Color(0x80000000),
+                spotColor = HyperCyan.copy(alpha = 0.24f),
+            )
+            .clip(barShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xD9131E3E), Color(0xEB080E22)),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(GlassRimTop, ObsidianBorder, GlassRimBottom),
+                ),
+                shape = barShape,
+            )
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEach { tab ->
+                val selected = currentRoute == tab.route
+                val itemShape = RoundedCornerShape(26.dp)
+                val label = stringResource(tab.labelRes)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clip(itemShape)
+                        .then(
+                            if (selected) {
+                                Modifier.background(HyperPrimaryGradient)
+                            } else {
+                                Modifier.background(Color.Transparent)
+                            },
+                        )
+                        .clickable { onSelectTab(tab.route) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag(tab.testTag),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = label,
+                            tint = if (selected) TextOnAccent else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) TextOnAccent else TextSecondary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

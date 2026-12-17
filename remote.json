@@ -1,6 +1,6 @@
 {
-  "latestVersion": "2.0.0",
-  "latestVersionCode": 25,
-  "releaseNotes": "HyperShield v2.0.0: Live Charging Capsule for Android 16+ & HyperOS 3+, Battery Power & Thermal Curve, 30s Charger Speed Test, and Power Tweaks",
-  "downloadUrl": "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v2.0.0.apk"
+  "latestVersion": "2.0.2",
+  "latestVersionCode": 27,
+  "releaseNotes": "HyperShield v2.0.2: Midnight-Navy Liquid Glass UI redesign with drill-down hubs, Floating HUD Glass Morphing, and Glowing Live Charging Capsule",
+  "downloadUrl": "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v2.0.2.apk"
 }

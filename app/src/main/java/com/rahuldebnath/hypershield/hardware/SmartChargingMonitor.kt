@@ -14,6 +14,7 @@ import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.rahuldebnath.hypershield.data.ChargingGlowMode
 
 /**
  * Monitors battery charging progress against the user's Smart Charging Alarm target
@@ -36,11 +37,18 @@ object SmartChargingMonitor {
         enabled: Boolean,
         targetPercent: Int,
         liveChargingCapsuleEnabled: Boolean = true,
+        chargingGlowMode: ChargingGlowMode = ChargingGlowMode.BURST,
     ) {
         LiveChargingCapsuleManager.onBatteryUpdate(
             context = context,
             battery = battery,
             enabled = liveChargingCapsuleEnabled,
+        )
+        ChargingGlowOverlay.onBatteryUpdate(
+            context = context,
+            battery = battery,
+            capsuleEnabled = liveChargingCapsuleEnabled,
+            mode = chargingGlowMode,
         )
 
         if (!enabled || !battery.isCharging) {

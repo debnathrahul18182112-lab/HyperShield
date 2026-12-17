@@ -21,9 +21,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -49,7 +52,6 @@ import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,8 +81,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rahuldebnath.hypershield.ui.components.GlassCircleIconButton
 import com.rahuldebnath.hypershield.ui.components.HyperGradientButton
-import com.rahuldebnath.hypershield.ui.components.ObsidianCard
+import com.rahuldebnath.hypershield.ui.components.LiquidGlassBackdrop
+import com.rahuldebnath.hypershield.ui.components.LiquidGlassCard
 import com.rahuldebnath.hypershield.ui.components.StatusPill
 import com.rahuldebnath.hypershield.ui.theme.HyperAmber
 import com.rahuldebnath.hypershield.ui.theme.HyperCyan
@@ -88,8 +92,8 @@ import com.rahuldebnath.hypershield.ui.theme.HyperEmerald
 import com.rahuldebnath.hypershield.ui.theme.HyperRed
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBg
 import com.rahuldebnath.hypershield.ui.theme.ObsidianBorder
-import com.rahuldebnath.hypershield.ui.theme.ObsidianCard as ObsidianCardColor
 import com.rahuldebnath.hypershield.ui.theme.ObsidianInnerRow
+import com.rahuldebnath.hypershield.ui.theme.TextOnAccent
 import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 
@@ -112,103 +116,105 @@ fun MaintenanceGate(
         return
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg)
-            .systemBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 24.dp)
-            .testTag("eclipse_maintenance_gate"),
-        contentAlignment = Alignment.Center,
-    ) {
-        ObsidianCard(
+    LiquidGlassBackdrop(modifier = modifier) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp),
-            borderColor = HyperAmber.copy(alpha = 0.45f),
-            contentPadding = 24.dp,
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .testTag("eclipse_maintenance_gate"),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            LiquidGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp),
+                cornerRadius = 28.dp,
+                accentGlowColor = HyperAmber,
+                contentPadding = 24.dp,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(HyperAmber.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Build,
-                        contentDescription = "Maintenance in progress",
-                        tint = HyperAmber,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                StatusPill(
-                    text = "Maintenance Mode",
-                    accentColor = HyperAmber,
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "HyperShield is Temporarily Paused",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = remoteConfig.maintenanceMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                )
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                HyperGradientButton(
-                    onClick = { EclipseRemoteManager.refresh(context, force = true) },
-                    enabled = !isRefreshing,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("maintenance_check_again_button"),
-                ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = Color(0xFF001B20),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Checking Status...",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF001B20),
-                            fontWeight = FontWeight.Bold,
-                        )
-                    } else {
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(HyperAmber.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Check Again",
-                            tint = Color(0xFF001B20),
-                            modifier = Modifier.size(18.dp),
+                            imageVector = Icons.Rounded.Build,
+                            contentDescription = "Maintenance in progress",
+                            tint = HyperAmber,
+                            modifier = Modifier.size(34.dp),
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Check Again",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF001B20),
-                            fontWeight = FontWeight.Bold,
-                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    StatusPill(
+                        text = "Maintenance Mode",
+                        accentColor = HyperAmber,
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = "HyperShield is Temporarily Paused",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = remoteConfig.maintenanceMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Spacer(modifier = Modifier.height(22.dp))
+
+                    HyperGradientButton(
+                        onClick = { EclipseRemoteManager.refresh(context, force = true) },
+                        enabled = !isRefreshing,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("maintenance_check_again_button"),
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = TextOnAccent,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Checking Status...",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextOnAccent,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Check Again",
+                                tint = TextOnAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Check Again",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextOnAccent,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
@@ -236,20 +242,13 @@ fun RemoteBannerCard(
 
     val safeActionUrl = banner.actionUrl?.takeIf { EclipseRemoteParser.isSafeHttpUrl(it) }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("remote_banner_card"),
-        shape = RoundedCornerShape(18.dp),
-        color = ObsidianCardColor,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+    LiquidGlassCard(
+        modifier = modifier.testTag("remote_banner_card"),
+        cornerRadius = 22.dp,
+        accentGlowColor = accentColor,
+        contentPadding = 14.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(accentColor.copy(alpha = 0.08f))
-                .padding(start = 14.dp, top = 12.dp, end = 8.dp, bottom = 12.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -257,8 +256,8 @@ fun RemoteBannerCard(
                 Box(
                     modifier = Modifier
                         .padding(top = 2.dp)
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(accentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -300,9 +299,7 @@ fun RemoteBannerCard(
                 if (banner.dismissible) {
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("remote_banner_dismiss_button"),
+                        modifier = Modifier.testTag("remote_banner_dismiss_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -318,16 +315,17 @@ fun RemoteBannerCard(
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     modifier = Modifier
-                        .padding(start = 46.dp, end = 6.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .padding(start = 48.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { openSafeExternalUrl(context, safeActionUrl) }
                         .testTag("remote_banner_action_button"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = accentColor.copy(alpha = 0.16f),
                     border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -383,33 +381,31 @@ fun DynamicLabsScreen(
         return
     }
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg),
-        containerColor = ObsidianBg,
-        topBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+    LiquidGlassBackdrop(modifier = modifier) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.navigationBars,
+            topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = ObsidianBg,
+                        containerColor = Color.Transparent,
                         titleContentColor = TextPrimary,
                         navigationIconContentColor = TextPrimary,
                         actionIconContentColor = TextPrimary,
                     ),
                     navigationIcon = {
-                        IconButton(
+                        GlassCircleIconButton(
                             onClick = onBack,
-                            modifier = Modifier.testTag("dynamic_labs_back_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                            )
-                        }
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .testTag("dynamic_labs_back_button"),
+                        )
                     },
                     title = {
-                        Column {
+                        Column(modifier = Modifier.padding(start = 4.dp)) {
                             Text(
                                 text = "HyperShield Labs",
                                 style = MaterialTheme.typography.titleLarge,
@@ -424,94 +420,98 @@ fun DynamicLabsScreen(
                         }
                     },
                     actions = {
-                        IconButton(
-                            onClick = { EclipseRemoteManager.refresh(context, force = true) },
-                            enabled = !isRefreshing,
-                            modifier = Modifier.testTag("dynamic_labs_refresh_button"),
-                        ) {
-                            if (isRefreshing) {
+                        if (isRefreshing) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .size(48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     color = HyperCyan,
                                     strokeWidth = 2.dp,
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh Labs",
-                                    tint = HyperCyan,
-                                )
                             }
+                        } else {
+                            GlassCircleIconButton(
+                                onClick = { EclipseRemoteManager.refresh(context, force = true) },
+                                icon = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh Labs",
+                                iconTint = HyperCyan,
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .testTag("dynamic_labs_refresh_button"),
+                            )
                         }
                     },
                 )
-                HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
-            }
-        },
-    ) { innerPadding ->
-        if (modules.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                ObsidianCard(
+            },
+        ) { innerPadding ->
+            if (modules.isEmpty()) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 420.dp),
-                    contentPadding = 22.dp,
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    LiquidGlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 420.dp),
+                        contentPadding = 22.dp,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(HyperCyan.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center,
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Science,
-                                contentDescription = "No Labs available",
-                                tint = HyperCyan,
-                                modifier = Modifier.size(28.dp),
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(HyperCyan.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Science,
+                                    contentDescription = "No Labs available",
+                                    tint = HyperCyan,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "No Active Lab Modules",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "New experimental tools and interactive cards will appear here automatically when enabled.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center,
                             )
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "No Active Lab Modules",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "New experimental tools and interactive cards will appear here automatically when enabled.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center,
-                        )
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .testTag("dynamic_labs_list"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(modules, key = { it.id }) { module ->
-                    DynamicModuleCard(
-                        module = module,
-                        onClick = { selectedModuleId = module.id },
-                    )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .testTag("dynamic_labs_list"),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(modules, key = { it.id }) { module ->
+                        DynamicModuleCard(
+                            module = module,
+                            onClick = { selectedModuleId = module.id },
+                        )
+                    }
                 }
             }
         }
@@ -527,27 +527,23 @@ private fun DynamicModuleCard(
     val accent = if (isInline) HyperEmerald else HyperCyan
     val badgeText = module.badge ?: if (isInline) "Interactive" else "Web Lab"
 
-    Surface(
+    LiquidGlassCard(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
             .testTag("dynamic_lab_card_${module.id}"),
-        shape = RoundedCornerShape(20.dp),
-        color = ObsidianCardColor,
-        border = BorderStroke(1.dp, ObsidianBorder),
+        cornerRadius = 24.dp,
+        contentPadding = 16.dp,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(accent.copy(alpha = 0.14f)),
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -629,135 +625,131 @@ private fun DynamicLabModuleViewer(
         }
     }
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg),
-        containerColor = ObsidianBg,
-        topBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = ObsidianBg,
-                        titleContentColor = TextPrimary,
-                        navigationIconContentColor = TextPrimary,
-                        actionIconContentColor = TextPrimary,
-                    ),
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onClose,
-                            modifier = Modifier.testTag("dynamic_lab_viewer_back_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+    LiquidGlassBackdrop(modifier = modifier) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.navigationBars,
+            topBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            titleContentColor = TextPrimary,
+                            navigationIconContentColor = TextPrimary,
+                            actionIconContentColor = TextPrimary,
+                        ),
+                        navigationIcon = {
+                            GlassCircleIconButton(
+                                onClick = onClose,
+                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back to Labs",
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .testTag("dynamic_lab_viewer_back_button"),
                             )
-                        }
-                    },
-                    title = {
-                        Column {
-                            Text(
-                                text = module.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (module.type == DynamicModuleType.INLINE_HTML) {
-                                    "Sandboxed Interactive Lab"
-                                } else {
-                                    "Sandboxed Web Lab"
+                        },
+                        title = {
+                            Column(modifier = Modifier.padding(start = 4.dp)) {
+                                Text(
+                                    text = module.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (module.type == DynamicModuleType.INLINE_HTML) {
+                                        "Sandboxed Interactive Lab"
+                                    } else {
+                                        "Sandboxed Web Lab"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        },
+                        actions = {
+                            GlassCircleIconButton(
+                                onClick = {
+                                    val view = webViewRef ?: return@GlassCircleIconButton
+                                    loadModuleIntoWebView(view, module)
                                 },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                val view = webViewRef ?: return@IconButton
-                                loadModuleIntoWebView(view, module)
-                            },
-                            modifier = Modifier.testTag("dynamic_lab_viewer_reload_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                icon = Icons.Rounded.Refresh,
                                 contentDescription = "Reload module",
-                                tint = HyperCyan,
+                                iconTint = HyperCyan,
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .testTag("dynamic_lab_viewer_reload_button"),
                             )
-                        }
-                    },
-                )
-                if (loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = HyperCyan,
-                        trackColor = ObsidianInnerRow,
+                        },
                     )
-                } else {
-                    HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
-                }
-            }
-        },
-    ) { innerPadding ->
-        AndroidView(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(ObsidianBg)
-                .testTag("dynamic_lab_webview"),
-            factory = { viewContext ->
-                WebView(viewContext).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    setBackgroundColor(AndroidColor.parseColor("#0B0F17"))
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        @Suppress("DEPRECATION")
-                        allowFileAccessFromFileURLs = false
-                        @Suppress("DEPRECATION")
-                        allowUniversalAccessFromFileURLs = false
-                        databaseEnabled = false
-                        setGeolocationEnabled(false)
-                        setSupportMultipleWindows(false)
-                        javaScriptCanOpenWindowsAutomatically = false
-                        builtInZoomControls = false
-                        displayZoomControls = false
-                        loadWithOverviewMode = true
-                        useWideViewPort = true
+                    if (loadProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { loadProgress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = HyperCyan,
+                            trackColor = ObsidianInnerRow,
+                        )
                     }
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val targetUrl = request?.url?.toString()
-                            // Block non-HTTP(S) schemes (file://, content://, javascript:, intent:, data:)
-                            return !EclipseRemoteParser.isSafeHttpUrl(targetUrl)
-                        }
-                    }
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            loadProgress = newProgress.coerceIn(0, 100)
-                        }
-                    }
-                    loadModuleIntoWebView(this, module)
-                    webViewRef = this
                 }
             },
-        )
+        ) { innerPadding ->
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(ObsidianBg)
+                    .testTag("dynamic_lab_webview"),
+                factory = { viewContext ->
+                    WebView(viewContext).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        setBackgroundColor(AndroidColor.parseColor("#060A18"))
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            @Suppress("DEPRECATION")
+                            allowFileAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            allowUniversalAccessFromFileURLs = false
+                            databaseEnabled = false
+                            setGeolocationEnabled(false)
+                            setSupportMultipleWindows(false)
+                            javaScriptCanOpenWindowsAutomatically = false
+                            builtInZoomControls = false
+                            displayZoomControls = false
+                            loadWithOverviewMode = true
+                            useWideViewPort = true
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val targetUrl = request?.url?.toString()
+                                return !EclipseRemoteParser.isSafeHttpUrl(targetUrl)
+                            }
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress.coerceIn(0, 100)
+                            }
+                        }
+                        loadModuleIntoWebView(this, module)
+                        webViewRef = this
+                    }
+                },
+            )
+        }
     }
 }
 
