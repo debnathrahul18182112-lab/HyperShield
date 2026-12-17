@@ -3,6 +3,7 @@ package com.rahuldebnath.hypershield.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +40,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,10 +63,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.BatteryTelemetry
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
+import com.rahuldebnath.hypershield.hardware.LiveCapsuleSupport
 import com.rahuldebnath.hypershield.hardware.RamTelemetry
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.BatteryCurvePoint
@@ -99,14 +110,45 @@ fun BatteryScreen(
     onStopChargerTest: () -> Unit,
     onToggleSmartChargeAlarm: (Boolean) -> Unit,
     onSelectSmartChargeTarget: (Int) -> Unit,
+    onToggleLiveChargingCapsule: (Boolean) -> Unit = {},
+    onPreviewLiveCapsule: () -> Boolean = { false },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isLiveCapsuleSupported = remember(context) { LiveCapsuleSupport.isSupported(context) }
+    val supportsAndroid16Capsule = remember(context) { LiveCapsuleSupport.supportsAndroid16LiveUpdates(context) }
+
+    var hasPostNotifications by remember {
+        mutableStateOf(LiveCapsuleSupport.hasPostNotificationPermission(context))
+    }
+    var hasPromotedPermission by remember {
+        mutableStateOf(!supportsAndroid16Capsule || LiveCapsuleSupport.canPostPromotedNotifications(context))
+    }
+
+    fun refreshCapsulePermissions() {
+        hasPostNotifications = LiveCapsuleSupport.hasPostNotificationPermission(context)
+        hasPromotedPermission = !supportsAndroid16Capsule || LiveCapsuleSupport.canPostPromotedNotifications(context)
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshCapsulePermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) { _ ->
-        // Even if denied, SmartChargingMonitor falls back safely to vibration
+    ) { granted ->
+        hasPostNotifications = granted || LiveCapsuleSupport.hasPostNotificationPermission(context)
+        hasPromotedPermission = !supportsAndroid16Capsule || LiveCapsuleSupport.canPostPromotedNotifications(context)
+        if (granted && settings.liveChargingCapsuleEnabled && battery.isCharging) {
+            onPreviewLiveCapsule()
+        }
     }
 
     fun requestNotificationPermissionIfNeeded() {
@@ -123,7 +165,7 @@ fun BatteryScreen(
                 try {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } catch (_: Exception) {
-                    // Safely ignore if runtime prompt unavailable
+                    LiveCapsuleSupport.openPromotedNotificationSettings(context)
                 }
             }
         }
@@ -521,6 +563,233 @@ fun BatteryScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // 7. Live Charging Capsule (rendered ONLY on supported Android 16+ or HyperOS 3+ devices)
+        if (isLiveCapsuleSupported) {
+            item {
+                LiveChargingCapsuleCard(
+                    battery = battery,
+                    enabled = settings.liveChargingCapsuleEnabled,
+                    hasPostNotifications = hasPostNotifications,
+                    needsPromotedPermission = supportsAndroid16Capsule && !hasPromotedPermission,
+                    onToggleEnabled = { nextEnabled ->
+                        if (nextEnabled) {
+                            requestNotificationPermissionIfNeeded()
+                        }
+                        onToggleLiveChargingCapsule(nextEnabled)
+                    },
+                    onRequestNotificationPermission = {
+                        requestNotificationPermissionIfNeeded()
+                    },
+                    onOpenPromotedSettings = {
+                        LiveCapsuleSupport.openPromotedNotificationSettings(context)
+                    },
+                    onPreviewClick = {
+                        val posted = onPreviewLiveCapsule()
+                        val msg = if (posted) {
+                            "Live Charging Capsule updated"
+                        } else {
+                            "Allow notifications to preview the capsule"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveChargingCapsuleCard(
+    battery: BatteryTelemetry,
+    enabled: Boolean,
+    hasPostNotifications: Boolean,
+    needsPromotedPermission: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenPromotedSettings: () -> Unit,
+    onPreviewClick: () -> Unit,
+) {
+    val wattageText = if (battery.livePowerWatts >= 10f) {
+        "${battery.livePowerWatts.roundToInt()}W"
+    } else {
+        "${"%.1f".format(Locale.US, battery.livePowerWatts)}W"
+    }
+    val tempText = "${"%.1f".format(Locale.US, battery.temperatureC)}°C"
+
+    ObsidianCard(
+        modifier = Modifier.testTag("live_charging_capsule_card"),
+        borderColor = if (enabled && battery.isCharging) HyperCyan.copy(alpha = 0.55f) else ObsidianBorder,
+        contentPadding = 18.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = "Live Charging Capsule",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Show live charging speed, battery percentage, and temperature in your system's native status bar capsule while charging.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggleEnabled,
+                modifier = Modifier.testTag("live_charging_capsule_switch"),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = HyperCyan,
+                    uncheckedThumbColor = TextSecondary,
+                    uncheckedTrackColor = ObsidianInnerRow,
+                    uncheckedBorderColor = ObsidianBorder,
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        when {
+            !hasPostNotifications -> {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onRequestNotificationPermission)
+                        .testTag("live_capsule_grant_notification_hint"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = HyperAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, HyperAmber.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = "Allow Notifications",
+                            tint = HyperAmber,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Notification permission required — tap to allow Live Charging Capsule",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = HyperAmber,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            needsPromotedPermission -> {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenPromotedSettings)
+                        .testTag("live_capsule_promoted_permission_hint"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = HyperCyan.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = "Promoted Live Updates Settings",
+                            tint = HyperCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Allow Live Updates in Android Settings to show the status bar capsule",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = HyperCyan,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            battery.isCharging -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ObsidianInnerSurface(
+                        modifier = Modifier.weight(1f),
+                        borderColor = HyperEmerald.copy(alpha = 0.35f),
+                        contentPaddingHorizontal = 12.dp,
+                        contentPaddingVertical = 10.dp,
+                    ) {
+                        Text(
+                            text = "$wattageText • ${battery.levelPercent}% • $tempText",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = HyperEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Surface(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onPreviewClick)
+                            .testTag("preview_live_capsule_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = HyperCyan.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, HyperCyan.copy(alpha = 0.48f)),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Preview Capsule",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = HyperCyan,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+            else -> {
+                ObsidianInnerSurface(
+                    contentPaddingHorizontal = 12.dp,
+                    contentPaddingVertical = 10.dp,
+                ) {
+                    Text(
+                        text = if (enabled) {
+                            "Connect a charger to display the Live Charging Capsule automatically."
+                        } else {
+                            "Live Charging Capsule is paused. Switch ON to show while charging."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                    )
                 }
             }
         }

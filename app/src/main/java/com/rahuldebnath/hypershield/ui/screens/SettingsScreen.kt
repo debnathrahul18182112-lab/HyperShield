@@ -117,8 +117,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val remoteConfig by EclipseRemoteManager.config.collectAsStateWithLifecycle()
     val enabledLabModules = remoteConfig.enabledDynamicModules
-    val repoUrl = "https://github.com/debnathrahul18182112-lab/HyperShield"
-    val developerGithubUrl = "https://github.com/debnathrahul18182112-lab"
+    val repoUrl = "https://github.com/eclipse-lab-dev/HyperShield"
+    val developerGithubUrl = "https://github.com/eclipse-lab-dev"
 
     var hasWriteSecureSettings by remember {
         mutableStateOf(DeveloperTweaksHelper.hasWriteSecureSettings(context))
@@ -217,7 +217,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Repo: debnathrahul18182112-lab/HyperShield",
+                    text = "Repo: eclipse-lab-dev/HyperShield",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                     color = TextSecondary,
                     modifier = Modifier.clickable { SystemSettingsNavigator.openUrl(context, repoUrl) },
@@ -897,7 +897,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Built by Rahul Debnath",
+                        text = "Built by Rahul Debnath • @eclipse-lab-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
@@ -927,7 +927,7 @@ fun SettingsScreen(
                         color = TextSecondary,
                     )
                     Text(
-                        text = "@debnathrahul18182112-lab",
+                        text = "@eclipse-lab-dev",
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = HyperCyan,
                         fontWeight = FontWeight.SemiBold,

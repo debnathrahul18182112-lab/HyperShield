@@ -98,6 +98,7 @@ data class HyperShieldSettingsState(
     val lastScanTimestamp: Long = 0L,
     val gameSessions: List<GameSessionRecord> = emptyList(),
     val customPrivateDns: String = "",
+    val liveChargingCapsuleEnabled: Boolean = true,
 ) {
     val hasAnyOverlayEnabled: Boolean
         get() = fpsAlwaysShow || fpsAutoGamesOnly || sidebarAlwaysShow || sidebarAutoGamesOnly || crosshairEnabled
@@ -200,6 +201,7 @@ class HyperShieldPreferences(private val context: Context) {
         val LAST_SCAN_TIMESTAMP = longPreferencesKey("last_scan_timestamp")
         val GAME_SESSIONS_JSON = stringPreferencesKey("game_sessions_json")
         val CUSTOM_PRIVATE_DNS = stringPreferencesKey("custom_private_dns")
+        val LIVE_CHARGING_CAPSULE_ENABLED = booleanPreferencesKey("live_charging_capsule_enabled")
     }
 
     val settingsFlow: Flow<HyperShieldSettingsState> = context.hyperShieldDataStore.data.map { prefs ->
@@ -323,6 +325,7 @@ class HyperShieldPreferences(private val context: Context) {
             lastScanTimestamp = prefs[Keys.LAST_SCAN_TIMESTAMP] ?: 0L,
             gameSessions = parseGameSessionsJson(prefs[Keys.GAME_SESSIONS_JSON]),
             customPrivateDns = prefs[Keys.CUSTOM_PRIVATE_DNS]?.trim().orEmpty(),
+            liveChargingCapsuleEnabled = prefs[Keys.LIVE_CHARGING_CAPSULE_ENABLED] ?: true,
         )
     }
 
@@ -578,6 +581,12 @@ class HyperShieldPreferences(private val context: Context) {
     suspend fun setCustomPrivateDns(hostname: String) {
         context.hyperShieldDataStore.edit { prefs ->
             prefs[Keys.CUSTOM_PRIVATE_DNS] = hostname.trim()
+        }
+    }
+
+    suspend fun setLiveChargingCapsuleEnabled(enabled: Boolean) {
+        context.hyperShieldDataStore.edit { prefs ->
+            prefs[Keys.LIVE_CHARGING_CAPSULE_ENABLED] = enabled
         }
     }
 

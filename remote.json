@@ -1,6 +1,6 @@
 {
-  "latestVersion": "1.1.11",
-  "latestVersionCode": 24,
-  "releaseNotes": "Added 1-tap Animation Speed, Refresh Rate Lock & Private DNS (including Custom DNS) in Settings & Floating HUD Sidebar, plus Battery Center Live Power\/Temp Graph, 30s Charger Speed Test, Android 14+ Cycle Count & Real mAh Health",
-  "downloadUrl": "https:\/\/github.com\/debnathrahul18182112-lab\/HyperShield\/releases\/latest\/download\/HyperShield-v1.1.11.apk"
+  "latestVersion": "2.0.0",
+  "latestVersionCode": 25,
+  "releaseNotes": "HyperShield v2.0.0: Live Charging Capsule for Android 16+ & HyperOS 3+, Battery Power & Thermal Curve, 30s Charger Speed Test, and Power Tweaks",
+  "downloadUrl": "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v2.0.0.apk"
 }

@@ -19,6 +19,7 @@ import com.rahuldebnath.hypershield.hardware.CleanableFileItem
 import com.rahuldebnath.hypershield.hardware.DeviceHardwareInfo
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.InstalledAppEntry
+import com.rahuldebnath.hypershield.hardware.LiveChargingCapsuleManager
 import com.rahuldebnath.hypershield.hardware.MediaCleanerRepository
 import com.rahuldebnath.hypershield.hardware.PackageInspector
 import com.rahuldebnath.hypershield.hardware.RamTelemetry
@@ -203,15 +204,28 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
 
     private val systemPowerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action
+            if (action == Intent.ACTION_POWER_DISCONNECTED) {
+                LiveChargingCapsuleManager.clear(appContext)
+            }
             val battery = HardwareTelemetry.getBatteryTelemetry(appContext)
             _batteryTelemetry.value = battery
             _isPowerSaveMode.value = HardwareTelemetry.isPowerSaveMode(appContext)
             val currentSettings = settings.value
+            if (action == Intent.ACTION_POWER_CONNECTED) {
+                LiveChargingCapsuleManager.onBatteryUpdate(
+                    context = appContext,
+                    battery = battery,
+                    enabled = currentSettings.liveChargingCapsuleEnabled,
+                    forceUpdate = true,
+                )
+            }
             SmartChargingMonitor.evaluate(
                 context = appContext,
                 battery = battery,
                 enabled = currentSettings.smartChargeAlarmEnabled,
                 targetPercent = currentSettings.smartChargeTargetPercent,
+                liveChargingCapsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
             )
         }
     }
@@ -220,6 +234,8 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         try {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
                 addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             }
             appContext.registerReceiver(systemPowerReceiver, filter)
@@ -267,6 +283,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
             battery = battery,
             enabled = currentSettings.smartChargeAlarmEnabled,
             targetPercent = currentSettings.smartChargeTargetPercent,
+            liveChargingCapsuleEnabled = currentSettings.liveChargingCapsuleEnabled,
         )
     }
 
@@ -768,6 +785,7 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 battery = _batteryTelemetry.value,
                 enabled = enabled,
                 targetPercent = updated.smartChargeTargetPercent,
+                liveChargingCapsuleEnabled = updated.liveChargingCapsuleEnabled,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
@@ -789,12 +807,36 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
                 battery = _batteryTelemetry.value,
                 enabled = updated.smartChargeAlarmEnabled,
                 targetPercent = valid,
+                liveChargingCapsuleEnabled = updated.liveChargingCapsuleEnabled,
             )
             if (updated.hasAnyOverlayEnabled) {
                 FloatingFpsService.syncWithSettings(appContext, updated)
             }
         }
     }
+
+    fun setLiveChargingCapsuleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setLiveChargingCapsuleEnabled(enabled)
+            val updated = settings.value.copy(liveChargingCapsuleEnabled = enabled)
+            if (enabled) {
+                LiveChargingCapsuleManager.onBatteryUpdate(
+                    context = appContext,
+                    battery = _batteryTelemetry.value,
+                    enabled = true,
+                    forceUpdate = true,
+                )
+            } else {
+                LiveChargingCapsuleManager.clear(appContext)
+            }
+            if (updated.hasAnyOverlayEnabled) {
+                FloatingFpsService.syncWithSettings(appContext, updated)
+            }
+        }
+    }
+
+    fun previewLiveChargingCapsule(): Boolean =
+        LiveChargingCapsuleManager.showPreview(appContext, _batteryTelemetry.value)
 
     fun addSelectedGame(packageName: String) {
         viewModelScope.launch {

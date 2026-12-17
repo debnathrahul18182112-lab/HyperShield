@@ -450,6 +450,8 @@ fun HyperShieldApp(
                     onStopChargerTest = { viewModel.stopChargerSpeedTest() },
                     onToggleSmartChargeAlarm = { viewModel.setSmartChargeAlarmEnabled(it) },
                     onSelectSmartChargeTarget = { viewModel.setSmartChargeTargetPercent(it) },
+                    onToggleLiveChargingCapsule = { viewModel.setLiveChargingCapsuleEnabled(it) },
+                    onPreviewLiveCapsule = { viewModel.previewLiveChargingCapsule() },
                 )
             }
 

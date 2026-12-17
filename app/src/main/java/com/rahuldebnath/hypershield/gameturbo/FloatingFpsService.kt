@@ -57,6 +57,8 @@ import com.rahuldebnath.hypershield.data.GameSessionRecord
 import com.rahuldebnath.hypershield.data.HyperShieldPreferences
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
+import com.rahuldebnath.hypershield.hardware.LiveCapsuleSupport
+import com.rahuldebnath.hypershield.hardware.LiveChargingCapsuleManager
 import com.rahuldebnath.hypershield.hardware.SmartChargingMonitor
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -138,6 +140,7 @@ class FloatingFpsService : Service() {
     private var shizukuProMode: Boolean = false
     private var smartChargeAlarmEnabled: Boolean = false
     private var smartChargeTargetPercent: Int = HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
+    private var liveChargingCapsuleEnabled: Boolean = true
     private var autoGamePackages: Set<String> = emptySet()
     private var customPrivateDns: String = ""
 
@@ -881,6 +884,13 @@ class FloatingFpsService : Service() {
                 HyperShieldSettingsState.DEFAULT_SMART_CHARGE_TARGET_PERCENT
             }
         }
+        if (intent.hasExtra(EXTRA_LIVE_CAPSULE_ENABLED)) {
+            val nextCapsuleEnabled = intent.getBooleanExtra(EXTRA_LIVE_CAPSULE_ENABLED, liveChargingCapsuleEnabled)
+            if (liveChargingCapsuleEnabled && !nextCapsuleEnabled) {
+                LiveChargingCapsuleManager.clear(this)
+            }
+            liveChargingCapsuleEnabled = nextCapsuleEnabled
+        }
         if (intent.hasExtra(EXTRA_CUSTOM_PRIVATE_DNS)) {
             customPrivateDns = intent.getStringExtra(EXTRA_CUSTOM_PRIVATE_DNS)?.trim().orEmpty()
         }
@@ -1014,6 +1024,7 @@ class FloatingFpsService : Service() {
         shizukuProMode = state.shizukuProMode
         smartChargeAlarmEnabled = state.smartChargeAlarmEnabled
         smartChargeTargetPercent = state.smartChargeTargetPercent
+        liveChargingCapsuleEnabled = state.liveChargingCapsuleEnabled
         autoGamePackages = state.autoFpsGamePackages
         customPrivateDns = state.customPrivateDns
         if (activeSelectedGamePkg != null && activeSelectedGamePkg !in autoGamePackages) {
@@ -2493,13 +2504,16 @@ class FloatingFpsService : Service() {
         }
 
         // 2. Real Live Battery Temp (°C) + Offline Power Draw (W) with OEM uA/mA scaling
-        if (smartChargeAlarmEnabled) {
+        val shouldEvaluateCharging = smartChargeAlarmEnabled ||
+            (liveChargingCapsuleEnabled && LiveCapsuleSupport.isSupported(this))
+        if (shouldEvaluateCharging) {
             val battery = HardwareTelemetry.getBatteryTelemetry(this)
             SmartChargingMonitor.evaluate(
                 context = this,
                 battery = battery,
-                enabled = true,
+                enabled = smartChargeAlarmEnabled,
                 targetPercent = smartChargeTargetPercent,
+                liveChargingCapsuleEnabled = liveChargingCapsuleEnabled,
             )
             latestBatteryTempC = battery.temperatureC
             latestPowerWatts = if (battery.livePowerWatts in 0.05f..200f) battery.livePowerWatts else Float.NaN
@@ -2781,6 +2795,7 @@ class FloatingFpsService : Service() {
         const val EXTRA_SHIZUKU_PRO_MODE = "extra_shizuku_pro_mode"
         const val EXTRA_SMART_CHARGE_ENABLED = "extra_smart_charge_enabled"
         const val EXTRA_SMART_CHARGE_TARGET = "extra_smart_charge_target"
+        const val EXTRA_LIVE_CAPSULE_ENABLED = "extra_live_capsule_enabled"
         const val EXTRA_AUTO_GAME_PACKAGES = "extra_auto_game_packages"
         const val EXTRA_CUSTOM_PRIVATE_DNS = "extra_custom_private_dns"
 
@@ -2847,6 +2862,7 @@ class FloatingFpsService : Service() {
                 putExtra(EXTRA_SHIZUKU_PRO_MODE, state.shizukuProMode)
                 putExtra(EXTRA_SMART_CHARGE_ENABLED, state.smartChargeAlarmEnabled)
                 putExtra(EXTRA_SMART_CHARGE_TARGET, state.smartChargeTargetPercent)
+                putExtra(EXTRA_LIVE_CAPSULE_ENABLED, state.liveChargingCapsuleEnabled)
                 putStringArrayListExtra(
                     EXTRA_AUTO_GAME_PACKAGES,
                     ArrayList(state.autoFpsGamePackages),

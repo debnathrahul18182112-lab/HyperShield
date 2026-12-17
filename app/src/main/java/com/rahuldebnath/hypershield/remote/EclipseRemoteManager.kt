@@ -30,9 +30,9 @@ object EclipseRemoteManager {
     private const val KEY_DISMISSED_BANNER_KEY = "dismissed_banner_key"
 
     private const val PRIMARY_API_URL =
-        "https://api.github.com/repos/debnathrahul18182112-lab/Hikari-Deck/contents/remote-control/apps-config.json"
+        "https://api.github.com/repos/eclipse-lab-dev/Hikari-Deck/contents/remote-control/apps-config.json"
     private const val FALLBACK_RAW_BASE_URL =
-        "https://raw.githubusercontent.com/debnathrahul18182112-lab/Hikari-Deck/main/remote-control/apps-config.json"
+        "https://raw.githubusercontent.com/eclipse-lab-dev/Hikari-Deck/main/remote-control/apps-config.json"
 
     private const val CONNECT_TIMEOUT_MS = 6_000
     private const val READ_TIMEOUT_MS = 6_000

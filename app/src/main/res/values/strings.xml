@@ -20,4 +20,6 @@
     <string name="smart_charge_notification_text">Target charge reached — unplug to protect battery health</string>
     <string name="game_session_channel_name">Game Session Summaries</string>
     <string name="game_session_channel_desc">Posts post-game FPS and thermal summaries after finishing a selected game</string>
+    <string name="live_capsule_channel_name">Live Charging Capsule</string>
+    <string name="live_capsule_channel_desc">Shows live charging speed, battery percentage, and temperature in supported system status bar capsules while charging</string>
 </resources>

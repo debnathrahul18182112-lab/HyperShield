@@ -35,7 +35,14 @@ object SmartChargingMonitor {
         battery: BatteryTelemetry,
         enabled: Boolean,
         targetPercent: Int,
+        liveChargingCapsuleEnabled: Boolean = true,
     ) {
+        LiveChargingCapsuleManager.onBatteryUpdate(
+            context = context,
+            battery = battery,
+            enabled = liveChargingCapsuleEnabled,
+        )
+
         if (!enabled || !battery.isCharging) {
             // Reset cleanly when unplugged or alarm disabled so the next charge cycle alerts once
             notifiedForCurrentCycle = false
