@@ -1,6 +1,6 @@
 {
-  "latestVersion": "2.0.3",
-  "latestVersionCode": 28,
-  "releaseNotes": "HyperShield v2.0.3: Crash-proof Live Charging Capsule, non-clipping status text, vibrant Green Charging Glow wave animation, and resizable capsule controls",
-  "downloadUrl": "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v2.0.3.apk"
+  "latestVersion": "2.0.4",
+  "latestVersionCode": 29,
+  "releaseNotes": "HyperShield v2.0.4: Balanced Live Charging Capsule split, non-intrusive island priority, real charging speed tiers with peak & max wattage, and green flowing-wave charging bar",
+  "downloadUrl": "https://github.com/eclipse-lab-dev/HyperShield/releases/latest/download/HyperShield-v2.0.4.apk"
 }

@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.rahuldebnath.hypershield.data.ChargingGlowMode
 import com.rahuldebnath.hypershield.data.HyperShieldSettingsState
 import com.rahuldebnath.hypershield.hardware.BatteryTelemetry
+import com.rahuldebnath.hypershield.hardware.HardwareTelemetry
 import com.rahuldebnath.hypershield.hardware.LiveCapsuleSupport
 import com.rahuldebnath.hypershield.hardware.SystemSettingsNavigator
 import com.rahuldebnath.hypershield.ui.BatteryCurvePoint
@@ -431,11 +432,10 @@ fun LiveChargingCapsuleDetailScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
-    val wattageText = if (battery.livePowerWatts >= 10f) {
-        "${battery.livePowerWatts.roundToInt()}W"
-    } else {
-        "${"%.1f".format(Locale.US, battery.livePowerWatts)}W"
-    }
+    val wattageText = "${HardwareTelemetry.formatCompactWattsValue(battery.livePowerWatts)}W"
+    val peakText = "${HardwareTelemetry.formatCompactWattsValue(battery.peakChargingWatts)}W"
+    val maxRounded = battery.negotiatedMaxWatts.roundToInt()
+    val maxSegment = if (maxRounded > 0) " • Max ${maxRounded}W" else ""
     val tempText = "${"%.1f".format(Locale.US, battery.temperatureC)}°C"
 
     var sliderWidthDp by remember(capsuleWidthDp) { mutableFloatStateOf(capsuleWidthDp.toFloat()) }
@@ -577,7 +577,7 @@ fun LiveChargingCapsuleDetailScreen(
                                 contentPaddingVertical = 12.dp,
                             ) {
                                 Text(
-                                    text = "$wattageText • ${battery.levelPercent}% • $tempText",
+                                    text = "${battery.chargingSpeedTier} • $wattageText • Peak $peakText • $tempText$maxSegment",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.SemiBold,

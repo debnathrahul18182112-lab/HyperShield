@@ -58,6 +58,9 @@ data class BatteryTelemetry(
     val cycleCount: Int = -1,
     val currentChargeMah: Int = -1,
     val estimatedFullMah: Int = -1,
+    val chargingSpeedTier: String = "Trickle Charge",
+    val peakChargingWatts: Float = 0f,
+    val negotiatedMaxWatts: Float = 0f,
 )
 
 data class SecurityDiagnosticReport(
@@ -77,6 +80,41 @@ data class DiagnosticFinding(
 enum class FindingSeverity { GOOD, WARNING, CRITICAL }
 
 object HardwareTelemetry {
+
+    @Volatile
+    private var sessionPeakWatts: Float = 0f
+
+    fun resetChargingSessionPeak() {
+        sessionPeakWatts = 0f
+    }
+
+    fun recordAndGetSessionPeakWatts(isCharging: Boolean, liveWatts: Float): Float {
+        if (!isCharging) {
+            sessionPeakWatts = 0f
+            return 0f
+        }
+        val clamped = liveWatts.coerceAtLeast(0f)
+        if (clamped > sessionPeakWatts) {
+            sessionPeakWatts = clamped
+        }
+        return sessionPeakWatts
+    }
+
+    fun resolveChargingSpeedTier(watts: Float): String = when {
+        watts >= 25.0f -> "Super Fast Charge"
+        watts >= 15.0f -> "Fast Charge"
+        watts >= 7.5f -> "Standard Charge"
+        else -> "Trickle Charge"
+    }
+
+    fun formatCompactWattsValue(watts: Float): String {
+        val safe = watts.coerceAtLeast(0f)
+        return if (safe >= 10f) {
+            safe.roundToInt().toString()
+        } else {
+            "%.1f".format(java.util.Locale.US, safe)
+        }
+    }
 
     fun getDeviceInfo(context: Context): DeviceHardwareInfo {
         val rawManufacturer = Build.MANUFACTURER.orEmpty().trim()
@@ -160,7 +198,7 @@ object HardwareTelemetry {
 
         val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val pluggedSource = when {
-            plugged and BatteryManager.BATTERY_PLUGGED_AC != 0 -> "AC Adapter"
+            plugged and BatteryManager.BATTERY_PLUGGED_AC != 0 -> "Wired Power"
             plugged and BatteryManager.BATTERY_PLUGGED_USB != 0 -> "USB Power"
             plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS != 0 -> "Wireless"
             else -> "On Battery"
@@ -233,6 +271,27 @@ object HardwareTelemetry {
             healthLabel = healthLabel,
         )
 
+        val peakChargingWatts = recordAndGetSessionPeakWatts(isCharging, livePowerWatts)
+        val chargingSpeedTier = resolveChargingSpeedTier(livePowerWatts)
+
+        val maxCurrentUa = try {
+            intent?.getIntExtra("max_charging_current", 0) ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        val maxVoltageUv = try {
+            intent?.getIntExtra("max_charging_voltage", 0) ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        val negotiatedMaxWatts = if (isCharging && maxCurrentUa > 0 && maxVoltageUv > 0) {
+            ((maxCurrentUa.toDouble() / 1_000_000.0) * (maxVoltageUv.toDouble() / 1_000_000.0))
+                .toFloat()
+                .coerceAtLeast(0f)
+        } else {
+            0f
+        }
+
         return BatteryTelemetry(
             levelPercent = percent,
             isCharging = isCharging,
@@ -249,6 +308,9 @@ object HardwareTelemetry {
             cycleCount = cycleCount,
             currentChargeMah = currentChargeMah,
             estimatedFullMah = estimatedFullMah,
+            chargingSpeedTier = chargingSpeedTier,
+            peakChargingWatts = peakChargingWatts,
+            negotiatedMaxWatts = negotiatedMaxWatts,
         )
     }
 

@@ -72,6 +72,7 @@ import com.rahuldebnath.hypershield.ui.theme.TextPrimary
 import com.rahuldebnath.hypershield.ui.theme.TextSecondary
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun BatteryScreen(
@@ -287,9 +288,15 @@ fun BatteryScreen(
                         color = TextPrimary,
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val liveWattsText = "${HardwareTelemetry.formatCompactWattsValue(battery.livePowerWatts)}W"
+                        val peakWattsText = "${HardwareTelemetry.formatCompactWattsValue(battery.peakChargingWatts)}W"
+                        val tempText = "${"%.1f".format(Locale.US, battery.temperatureC)}°C"
+                        val maxRounded = battery.negotiatedMaxWatts.roundToInt()
+                        val maxSegment = if (maxRounded > 0) " • Max ${maxRounded}W" else ""
+
                         Text(
                             text = if (battery.isCharging) {
-                                "${battery.statusLabel} (${battery.pluggedSource})"
+                                "${battery.chargingSpeedTier} • ${battery.levelPercent}%"
                             } else {
                                 battery.statusLabel
                             },
@@ -298,13 +305,19 @@ fun BatteryScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "${"%.1f".format(Locale.US, battery.livePowerWatts)}W • ${
-                                if (battery.cycleCount >= 0) "${intFormatter.format(battery.cycleCount)} cycles" else battery.technology
-                            }",
+                            text = if (battery.isCharging) {
+                                "$liveWattsText • Peak $peakWattsText • $tempText$maxSegment"
+                            } else {
+                                "${"%.1f".format(Locale.US, battery.livePowerWatts)}W • ${
+                                    if (battery.cycleCount >= 0) "${intFormatter.format(battery.cycleCount)} cycles" else battery.technology
+                                }"
+                            },
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                             ),
                             color = statusAccent.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

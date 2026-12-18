@@ -209,8 +209,11 @@ class HyperShieldViewModel(application: Application) : AndroidViewModel(applicat
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action
             if (action == Intent.ACTION_POWER_DISCONNECTED) {
+                HardwareTelemetry.resetChargingSessionPeak()
                 LiveChargingCapsuleManager.clear(appContext)
                 ChargingGlowOverlay.onPowerDisconnected(appContext)
+            } else if (action == Intent.ACTION_POWER_CONNECTED) {
+                HardwareTelemetry.resetChargingSessionPeak()
             }
             val battery = HardwareTelemetry.getBatteryTelemetry(appContext)
             _batteryTelemetry.value = battery

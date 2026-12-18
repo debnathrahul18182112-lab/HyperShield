@@ -12,13 +12,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.graphics.drawable.Icon
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.LruCache
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import java.util.Locale
@@ -30,15 +33,18 @@ import org.json.JSONObject
  * Manages the Live Charging Capsule ongoing notification on supported devices
  * (Android 16+ Promoted Live Updates and HyperOS 3+ native capsules).
  *
- * Completely no-ops on unsupported devices, uses crash-proof guards around every
- * OEM / notification call, and clears immediately on power disconnect.
+ * Uses balanced left/right capsule info, fixed session timestamps + 5s / >=0.5W throttling
+ * so it never steals focus from music/media, real charging speed tiers, session peak wattage,
+ * and negotiated max wattage.
  */
 object LiveChargingCapsuleManager {
 
     private const val CHANNEL_ID = "hypershield_live_charging_capsule"
     private const val NOTIFICATION_ID = 2096
-    private const val UPDATE_THROTTLE_MS = 3_000L
+    private const val UPDATE_THROTTLE_MS = 5_000L
+    private const val MIN_WATT_DELTA_TO_UPDATE = 0.5f
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+    private const val FOCUS_PIC_KEY_SHIELD = "charging_shield"
 
     val COLOR_CHARGING_GREEN: Int = Color.parseColor("#00E676")
     val COLOR_AQUA_EMERALD: Int = COLOR_CHARGING_GREEN
@@ -50,10 +56,19 @@ object LiveChargingCapsuleManager {
     private var isCapsuleActive: Boolean = false
 
     @Volatile
+    private var sessionStartTimeMs: Long = 0L
+
+    @Volatile
     private var lastUpdateElapsedMs: Long = 0L
 
     @Volatile
     private var lastPostedPercent: Int = -1
+
+    @Volatile
+    private var lastPostedWatts: Float = -1f
+
+    @Volatile
+    private var lastPostedAccentColor: Int = COLOR_CHARGING_GREEN
 
     fun resolveAccentColor(watts: Float, tempC: Float): Pair<Int, String> =
         if (tempC >= 42.0f) {
@@ -84,16 +99,27 @@ object LiveChargingCapsuleManager {
         }
 
         val nowElapsed = SystemClock.elapsedRealtime()
+        val elapsedSinceLast = nowElapsed - lastUpdateElapsedMs
         val percentChanged = liveSnapshot.percent != lastPostedPercent
-        if (!forceUpdate &&
-            isCapsuleActive &&
-            !percentChanged &&
-            (nowElapsed - lastUpdateElapsedMs) < UPDATE_THROTTLE_MS
-        ) {
-            return@runCatching true
+        val wattsDelta = abs(liveSnapshot.watts - lastPostedWatts)
+        val currentAccent = resolveAccentColor(liveSnapshot.watts, liveSnapshot.tempC).first
+        val accentChanged = currentAccent != lastPostedAccentColor
+        val significantChange = percentChanged ||
+            lastPostedWatts < 0f ||
+            wattsDelta >= MIN_WATT_DELTA_TO_UPDATE ||
+            accentChanged
+
+        if (!forceUpdate && isCapsuleActive) {
+            if (elapsedSinceLast < UPDATE_THROTTLE_MS || !significantChange) {
+                return@runCatching true
+            }
         }
 
-        postOrUpdateCapsule(appContext, liveSnapshot, nowElapsed)
+        postOrUpdateCapsule(
+            context = appContext,
+            snapshot = liveSnapshot,
+            nowElapsed = nowElapsed,
+        )
     }.getOrDefault(false)
 
     fun showPreview(
@@ -104,12 +130,17 @@ object LiveChargingCapsuleManager {
         if (!LiveCapsuleSupport.isSupported(appContext)) return@runCatching false
         val liveSnapshot = readLiveChargingSnapshot(appContext, battery)
         if (!liveSnapshot.isCharging) return@runCatching false
-        postOrUpdateCapsule(appContext, liveSnapshot, SystemClock.elapsedRealtime())
+        postOrUpdateCapsule(
+            context = appContext,
+            snapshot = liveSnapshot,
+            nowElapsed = SystemClock.elapsedRealtime(),
+        )
     }.getOrDefault(false)
 
     fun clear(context: Context) {
         val appContext = context.applicationContext ?: context
-        if (!isCapsuleActive && lastPostedPercent == -1) {
+        HardwareTelemetry.resetChargingSessionPeak()
+        if (!isCapsuleActive && lastPostedPercent == -1 && sessionStartTimeMs == 0L) {
             if (!runCatching { LiveCapsuleSupport.isSupported(appContext) }.getOrDefault(false)) return
         }
         runCatching {
@@ -117,7 +148,10 @@ object LiveChargingCapsuleManager {
             nm?.cancel(NOTIFICATION_ID)
         }
         isCapsuleActive = false
+        sessionStartTimeMs = 0L
         lastPostedPercent = -1
+        lastPostedWatts = -1f
+        lastPostedAccentColor = COLOR_CHARGING_GREEN
         lastUpdateElapsedMs = 0L
     }
 
@@ -125,8 +159,10 @@ object LiveChargingCapsuleManager {
         val percent: Int,
         val isCharging: Boolean,
         val watts: Float,
+        val peakWatts: Float,
+        val maxWatts: Float,
+        val speedTier: String,
         val tempC: Float,
-        val pluggedSource: String,
     )
 
     private fun readLiveChargingSnapshot(
@@ -188,25 +224,36 @@ object LiveChargingCapsuleManager {
             (voltageMv * currentMa) / 1_000_000f
         } else {
             fallback?.livePowerWatts?.coerceAtLeast(0f) ?: 0f
+        }.coerceAtLeast(0f)
+
+        val peakWatts = HardwareTelemetry.recordAndGetSessionPeakWatts(isCharging, computedWatts)
+        val speedTier = HardwareTelemetry.resolveChargingSpeedTier(computedWatts)
+
+        val maxCurrentUa = runCatching {
+            intent?.getIntExtra("max_charging_current", 0) ?: 0
+        }.getOrDefault(0)
+        val maxVoltageUv = runCatching {
+            intent?.getIntExtra("max_charging_voltage", 0) ?: 0
+        }.getOrDefault(0)
+        val negotiatedMaxWatts = if (isCharging && maxCurrentUa > 0 && maxVoltageUv > 0) {
+            ((maxCurrentUa.toDouble() / 1_000_000.0) * (maxVoltageUv.toDouble() / 1_000_000.0))
+                .toFloat()
+                .coerceAtLeast(0f)
+        } else {
+            fallback?.negotiatedMaxWatts?.coerceAtLeast(0f) ?: 0f
         }
 
         val rawTemp = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         val tempC = if (rawTemp > 0) rawTemp / 10f else (fallback?.temperatureC ?: 0f)
 
-        val pluggedSource = when {
-            plugged and BatteryManager.BATTERY_PLUGGED_AC != 0 -> "AC Adapter"
-            plugged and BatteryManager.BATTERY_PLUGGED_USB != 0 -> "USB Power"
-            plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS != 0 -> "Wireless"
-            fallback != null && fallback.pluggedSource != "On Battery" -> fallback.pluggedSource
-            else -> "Charging"
-        }
-
         return ChargingCapsuleSnapshot(
             percent = percent.coerceIn(0, 100),
             isCharging = isCharging,
-            watts = computedWatts.coerceAtLeast(0f),
+            watts = computedWatts,
+            peakWatts = peakWatts,
+            maxWatts = negotiatedMaxWatts,
+            speedTier = speedTier,
             tempC = tempC,
-            pluggedSource = pluggedSource,
         )
     }
 
@@ -225,16 +272,24 @@ object LiveChargingCapsuleManager {
 
             ensureSilentChannel(context, nm)
 
-            val wattageText = if (snapshot.watts >= 10f) {
-                "${snapshot.watts.roundToInt()}W"
-            } else {
-                "${"%.1f".format(Locale.US, snapshot.watts)}W"
+            if (sessionStartTimeMs == 0L) {
+                sessionStartTimeMs = System.currentTimeMillis()
             }
+            val fixedSessionWhen = sessionStartTimeMs
+
+            val wattCompact = HardwareTelemetry.formatCompactWattsValue(snapshot.watts)
+            val wattageText = "${wattCompact}W"
+            val peakText = "${HardwareTelemetry.formatCompactWattsValue(snapshot.peakWatts)}W"
             val tempText = "${"%.1f".format(Locale.US, snapshot.tempC)}°C"
-            // Ultra-compact status chip text (no spaces or wide emoji) so % never truncates
-            val shortChipText = "$wattageText•${snapshot.percent}%"
+            val maxWattsRounded = snapshot.maxWatts.roundToInt()
+            val maxSegment = if (maxWattsRounded > 0) " • Max ${maxWattsRounded}W" else ""
+
+            val titleText = "${snapshot.speedTier} • ${snapshot.percent}%"
+            val subtitleText = "$wattageText • Peak $peakText • $tempText$maxSegment"
+            val shortChipText = "${wattCompact}W•${snapshot.percent}%"
+
             val (accentColor, accentHex) = resolveAccentColor(snapshot.watts, snapshot.tempC)
-            val glowingBadgeBitmap = getOrCreateGlowingBadgeBitmap(context, accentColor)
+            val glowingShieldBitmap = getOrCreateGlowingShieldBitmap(context, accentColor)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -251,17 +306,20 @@ object LiveChargingCapsuleManager {
             val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_shield)
                 .setColor(accentColor)
-                .setContentTitle("Live Charging • ${snapshot.percent}%")
-                .setContentText("$wattageText • $tempText • ${snapshot.pluggedSource}")
-                .setSubText(snapshot.pluggedSource)
+                .setContentTitle(titleText)
+                .setContentText(subtitleText)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setWhen(fixedSessionWhen)
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setProgress(100, snapshot.percent, false)
-            if (glowingBadgeBitmap != null) {
-                builder.setLargeIcon(glowingBadgeBitmap)
+            if (maxWattsRounded > 0) {
+                builder.setSubText("Max ${maxWattsRounded}W")
+            }
+            if (glowingShieldBitmap != null) {
+                builder.setLargeIcon(glowingShieldBitmap)
             }
             if (contentPendingIntent != null) {
                 builder.setContentIntent(contentPendingIntent)
@@ -277,10 +335,13 @@ object LiveChargingCapsuleManager {
                 applyHyperOsFocusExtras(
                     extras = extras,
                     snapshot = snapshot,
+                    titleText = titleText,
+                    subtitleText = subtitleText,
                     wattageText = wattageText,
                     tempText = tempText,
                     shortChipText = shortChipText,
                     accentHex = accentHex,
+                    shieldBitmap = glowingShieldBitmap,
                 )
             }
 
@@ -292,6 +353,8 @@ object LiveChargingCapsuleManager {
             isCapsuleActive = true
             lastUpdateElapsedMs = nowElapsed
             lastPostedPercent = snapshot.percent
+            lastPostedWatts = snapshot.watts
+            lastPostedAccentColor = accentColor
             true
         }.getOrDefault(false)
     }
@@ -353,17 +416,27 @@ object LiveChargingCapsuleManager {
     private fun applyHyperOsFocusExtras(
         extras: Bundle,
         snapshot: ChargingCapsuleSnapshot,
+        titleText: String,
+        subtitleText: String,
         wattageText: String,
         tempText: String,
         shortChipText: String,
         accentHex: String,
+        shieldBitmap: Bitmap?,
     ) {
         runCatching {
+            if (shieldBitmap != null) {
+                val picsBundle = Bundle().apply {
+                    putParcelable(FOCUS_PIC_KEY_SHIELD, Icon.createWithBitmap(shieldBitmap))
+                }
+                extras.putBundle("miui.focus.pics", picsBundle)
+            }
+
             val baseInfo = JSONObject().apply {
                 put("type", 2)
-                put("title", "Live Charging • ${snapshot.percent}%")
-                put("content", "Charging Speed: $wattageText • Temp: $tempText")
-                put("subContent", snapshot.pluggedSource)
+                put("title", titleText)
+                put("content", subtitleText)
+                put("subContent", snapshot.speedTier)
             }
             val progressInfo = JSONObject().apply {
                 put("progress", snapshot.percent)
@@ -385,10 +458,16 @@ object LiveChargingCapsuleManager {
                             JSONObject().apply {
                                 put("type", 1)
                                 put(
+                                    "picInfo",
+                                    JSONObject().apply {
+                                        put("type", 1)
+                                        put("pic", FOCUS_PIC_KEY_SHIELD)
+                                    },
+                                )
+                                put(
                                     "textInfo",
                                     JSONObject().apply {
                                         put("title", wattageText)
-                                        put("content", tempText)
                                     },
                                 )
                             },
@@ -401,7 +480,6 @@ object LiveChargingCapsuleManager {
                                     "textInfo",
                                     JSONObject().apply {
                                         put("title", "${snapshot.percent}%")
-                                        put("content", "Charging")
                                     },
                                 )
                             },
@@ -414,7 +492,13 @@ object LiveChargingCapsuleManager {
                         put(
                             "combinePicInfo",
                             JSONObject().apply {
-                                put("picInfo", JSONObject().put("type", 1))
+                                put(
+                                    "picInfo",
+                                    JSONObject().apply {
+                                        put("type", 1)
+                                        put("pic", FOCUS_PIC_KEY_SHIELD)
+                                    },
+                                )
                                 put(
                                     "progressInfo",
                                     JSONObject().apply {
@@ -458,7 +542,7 @@ object LiveChargingCapsuleManager {
         }
     }
 
-    private fun getOrCreateGlowingBadgeBitmap(context: Context, accentColor: Int): Bitmap? {
+    private fun getOrCreateGlowingShieldBitmap(context: Context, accentColor: Int): Bitmap? {
         return runCatching {
             synchronized(iconBitmapCache) {
                 iconBitmapCache.get(accentColor)?.let { cached ->
@@ -505,27 +589,35 @@ object LiveChargingCapsuleManager {
                 }
                 canvas.drawCircle(cx, cy, radius * 0.68f, ringPaint)
 
-                val boltPath = Path().apply {
-                    moveTo(cx + sizePx * 0.04f, cy - sizePx * 0.21f)
-                    lineTo(cx - sizePx * 0.13f, cy + sizePx * 0.02f)
-                    lineTo(cx - sizePx * 0.01f, cy + sizePx * 0.02f)
-                    lineTo(cx - sizePx * 0.05f, cy + sizePx * 0.21f)
-                    lineTo(cx + sizePx * 0.13f, cy - sizePx * 0.02f)
-                    lineTo(cx + sizePx * 0.01f, cy - sizePx * 0.02f)
-                    close()
+                val drawable = runCatching {
+                    ContextCompat.getDrawable(context, R.drawable.ic_stat_shield)?.mutate()
+                }.getOrNull()
+                if (drawable != null) {
+                    val iconHalf = (sizePx * 0.23f).roundToInt()
+                    drawable.setBounds(
+                        (cx - iconHalf).roundToInt(),
+                        (cy - iconHalf).roundToInt(),
+                        (cx + iconHalf).roundToInt(),
+                        (cy + iconHalf).roundToInt(),
+                    )
+                    drawable.setColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
+                    drawable.draw(canvas)
+                } else {
+                    val shieldPath = Path().apply {
+                        moveTo(cx, cy - sizePx * 0.20f)
+                        lineTo(cx + sizePx * 0.16f, cy - sizePx * 0.12f)
+                        lineTo(cx + sizePx * 0.14f, cy + sizePx * 0.06f)
+                        lineTo(cx, cy + sizePx * 0.20f)
+                        lineTo(cx - sizePx * 0.14f, cy + sizePx * 0.06f)
+                        lineTo(cx - sizePx * 0.16f, cy - sizePx * 0.12f)
+                        close()
+                    }
+                    val shieldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = accentColor
+                        style = Paint.Style.FILL
+                    }
+                    canvas.drawPath(shieldPath, shieldPaint)
                 }
-                val boltGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(150, r, g, b)
-                    style = Paint.Style.FILL_AND_STROKE
-                    strokeWidth = sizePx * 0.04f
-                }
-                canvas.drawPath(boltPath, boltGlowPaint)
-
-                val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.parseColor("#F8FAFC")
-                    style = Paint.Style.FILL
-                }
-                canvas.drawPath(boltPath, boltPaint)
 
                 iconBitmapCache.put(accentColor, bitmap)
                 bitmap
